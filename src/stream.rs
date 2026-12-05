@@ -435,6 +435,8 @@ impl Aggregate {
                     && self.wslc.warnings.is_empty(),
                 docker_ready,
             ],
+            config.interval,
+            &mut warnings,
         );
         summary.set_wsl_cpu(normalized.then_some(self.wsl_cpu_percent).flatten());
         let mut snapshot = MonitorSnapshot::from_collected(resources, tree, warnings, config);

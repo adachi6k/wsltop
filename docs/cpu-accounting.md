@@ -131,8 +131,12 @@ WSL    = common-window kernel CPU - Docker - WSLC
 Only enabled, successfully collected container backends participate. Exact
 cgroup aliases exposed through both backends count once under Docker for CPU
 and RAM, including CLI CPU fallback. The latest probe from each backend must
-report the same boot ID, cgroup device and inode. If only one backend has an
-available summary, its readings remain visible. This does not rescale any
+report the same boot ID, cgroup device and inode. A recent identity can survive
+one missed probe while the container remains listed. The missed CPU sample
+still clears the counter baseline. If the backends report the same full
+container ID and identity cannot be verified, WSLC summary CPU and RAM are
+unavailable until verification. If only one backend has an available summary,
+its readings remain visible. This does not rescale any
 value to fit Windows physical CPU.
 
 If all active containers are verified to use separate kernels, WSL and container

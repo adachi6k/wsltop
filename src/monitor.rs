@@ -355,6 +355,8 @@ impl Monitor {
                 .expect("collected snapshot retains query source")
                 .pid_resources,
             summary_available,
+            self.config.interval,
+            &mut snapshot.warnings,
         );
         snapshot.host_memory = windows_after.as_ref().and_then(|sample| sample.host_memory);
         snapshot.environment_summary.set_wsl_cpu(
