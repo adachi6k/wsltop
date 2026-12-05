@@ -261,6 +261,7 @@ mod tests {
             id: name.to_string(),
             pid: Some(1),
             start_id: None,
+            docker_container_ids: Vec::new(),
             ppid: None,
             name: name.to_string(),
             args: None,

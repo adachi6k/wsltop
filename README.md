@@ -383,12 +383,16 @@ These example values are **not an exact additive breakdown of host CPU**:
   cgroup CPU is subtracted from this total and displayed in its own column.
 - `WSLC` and `Docker` use common-window cgroup rates when overlap is resolved;
   otherwise they retain CLI container statistics. Child process rows are excluded.
-- `WSL*` marks inclusive fallback values: container membership, counter history
-  or collection could not be verified. The warning explains why.
+- `WSL*` marks unresolved CPU overlap. WSL CPU shows N/A when a collected
+  container could share the WSL kernel and a common-window subtraction is unavailable.
 - Even without container overlap, Win root time and WSL guest-kernel time are
   not an additive physical-CPU breakdown; see [CPU accounting](docs/cpu-accounting.md#wsl-category-cpu).
 - Environment RAM values are Windows working sets, WSL RSS, and container CLI memory
-  statistics respectively. Shared pages and overlapping observations mean these
+  statistics respectively. WSL RSS excludes processes whose cgroup matches a
+  collected Docker container. When Docker process details are unavailable, the
+  Docker group can show processes sampled from WSL, labeled with their WSL PID
+  namespace. A Docker stats failure leaves those processes in WSL. Shared pages
+  and overlapping observations mean these
   values must not be summed or subtracted from host physical RAM.
 
 `RAM` is physical total minus available memory, collected using
@@ -404,7 +408,7 @@ Overlap detection runs a short read-only `sh` probe in existing containers using
 cgroup v2 `cpu.stat`; it does not start containers, install tools or elevate
 privileges. Up to 16 containers per backend are probed, four at a time, with a
 two-second timeout per probe. Missing shell/tools/permissions, non-leaf or cgroup
-v1 configurations, foreign kernels and excessive container counts retain `WSL*`.
+v1 configurations, mixed kernels and excessive container counts retain `WSL*`.
 The probes are independent of process-detail visibility. Exact cgroup aliases
 exposed by both backends count once under Docker. Rates use interpolation within
 observed cumulative-counter intervals, so they remain estimates. See
@@ -462,7 +466,7 @@ confirms `/docker/buildkit/<executor>` cgroup membership, wsltop groups sampled
 processes under a Docker `BuildKit <executor>` row (including `docker-desktop`) and
 removes them from WSL process and RSS totals. CPU and memory reflect sampled process
 deltas and RSS, so short-lived processes can be missed; WSL kernel CPU remains
-inclusive and overlap is marked unresolved. `--no-docker` keeps processes in WSL.
+unavailable alongside a container CPU reading, with overlap marked unresolved. `--no-docker` keeps processes in WSL.
 Docker totals remain unavailable until Docker statistics and all enabled WSL
 collectors complete successfully; a successful empty sample is zero, while failures
 retain observed rows without publishing partial totals.

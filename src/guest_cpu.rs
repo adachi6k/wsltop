@@ -1,4 +1,6 @@
 //! Exclusive guest CPU estimates over a common, bracketed kernel-time window.
+use crate::model::{EnvironmentKind, ResourceKind, ResourceUsage};
+use crate::summary::EnvironmentSummary;
 use crate::{command, linux_cpu};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -23,6 +25,7 @@ printf 'TIME %s %s\n' "$begin" "$end"
 pub struct Probe {
     pub id: String,
     sample: Option<Point>,
+    observed_at: Instant,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +44,7 @@ pub fn collect(program: &str, ids: &[&str]) -> Vec<Probe> {
             .iter()
             .map(|id| Probe {
                 id: (*id).into(),
+                observed_at: Instant::now(),
                 sample: None,
             })
             .collect();
@@ -55,6 +59,7 @@ pub fn collect(program: &str, ids: &[&str]) -> Vec<Probe> {
                         if !valid_id(id) {
                             return Probe {
                                 id: id.into(),
+                                observed_at: Instant::now(),
                                 sample: None,
                             };
                         }
@@ -67,6 +72,7 @@ pub fn collect(program: &str, ids: &[&str]) -> Vec<Probe> {
                         .and_then(|o| parse(&String::from_utf8(o.stdout).ok()?));
                         Probe {
                             id: id.into(),
+                            observed_at: Instant::now(),
                             sample,
                         }
                     })
@@ -77,6 +83,7 @@ pub fn collect(program: &str, ids: &[&str]) -> Vec<Probe> {
                 .map(|(job, &id)| {
                     job.join().unwrap_or(Probe {
                         id: id.into(),
+                        observed_at: Instant::now(),
                         sample: None,
                     })
                 })
@@ -103,6 +110,7 @@ mod tests {
     fn probe(id: &str, group: &str, time: f64, rate: f64) -> Probe {
         Probe {
             id: id.into(),
+            observed_at: Instant::now(),
             sample: Some(Point {
                 identity: group.into(),
                 boot: BOOT.into(),
@@ -156,6 +164,166 @@ mod tests {
         assert!((r.wsl - 40.0).abs() < 1e-9);
         assert_eq!(r.wslc, 0.0);
         assert!((r.docker - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn shared_docker_and_wslc_cgroup_counts_once_with_or_without_cpu_reconciliation() {
+        let container = |environment, id: &str, cpu, bytes| {
+            let mut row = crate::query::tests::row(id, cpu, bytes);
+            row.environment = environment;
+            row.kind = ResourceKind::Container;
+            row.id = id.into();
+            row
+        };
+        let rows = [
+            container(EnvironmentKind::Docker, "docker", 11.0, 1200),
+            container(EnvironmentKind::WslContainer, "alias", 12.0, 1500),
+            container(EnvironmentKind::WslContainer, "wslc", 6.0, 400),
+        ];
+        let targets = [(3, "docker"), (2, "alias"), (2, "wslc")];
+        let interval = Duration::from_secs(3);
+        let mut history = history();
+        let docker = history.containers[&(3, "docker".into())].clone();
+        history.containers.insert((2, "alias".into()), docker);
+        for stale in [false, true] {
+            if stale {
+                let series = history.containers.get_mut(&(3, "docker".into())).unwrap();
+                series.0.back_mut().unwrap().received -= Duration::from_secs(60);
+            }
+            let mut snapshot = crate::snapshot_store::tests::snapshot(60.0);
+            snapshot.host_logical_cpu_count = 2;
+            snapshot.environment_summary =
+                history.summarize(&rows, [true; 4], interval, &mut Vec::new());
+            snapshot.environment_summary.set_wsl_cpu(Some(50.0));
+            apply(&mut snapshot, &history, &targets, true, interval);
+
+            let [_, wsl, wslc, docker] = snapshot.environment_summary.0;
+            assert_eq!(wslc.unwrap().memory_bytes, Some(400));
+            assert_eq!(docker.unwrap().memory_bytes, Some(1200));
+            assert_eq!(snapshot.cpu_overlap_unresolved, stale);
+            assert_eq!(wsl.unwrap().cpu_percent, (!stale).then_some(35.0));
+            let expected = if stale { (6.0, 11.0) } else { (5.0, 10.0) };
+            assert!((wslc.unwrap().cpu_percent.unwrap() - expected.0).abs() < 1e-9);
+            assert!((docker.unwrap().cpu_percent.unwrap() - expected.1).abs() < 1e-9);
+        }
+
+        // Keep the WSLC observation if the Docker summary cannot be reported.
+        let [_, _, wslc, docker] = history
+            .summarize(&rows, [true, true, true, false], interval, &mut Vec::new())
+            .0;
+        assert_eq!(wslc.unwrap().memory_bytes, Some(1900));
+        assert_eq!(wslc.unwrap().cpu_percent, Some(18.0));
+        assert!(docker.is_none());
+
+        // A matching device/inode on a different kernel is a separate cgroup.
+        let series = history.containers.get_mut(&(2, "alias".into())).unwrap();
+        series.0.back_mut().unwrap().boot = "other-boot".into();
+        let [_, _, wslc, docker] = history
+            .summarize(&rows, [true; 4], interval, &mut Vec::new())
+            .0;
+        assert_eq!(wslc.unwrap().memory_bytes, Some(1900));
+        assert_eq!(wslc.unwrap().cpu_percent, Some(18.0));
+        assert_eq!(docker.unwrap().memory_bytes, Some(1200));
+    }
+
+    #[test]
+    fn missing_alias_probe_keeps_verified_identity_but_not_cpu_baseline() {
+        let interval = Duration::from_secs(3);
+        let mut history = History::default();
+        let mut ws = crate::query::tests::row("wslc-alias", 12.0, 1500);
+        ws.environment = EnvironmentKind::WslContainer;
+        ws.kind = ResourceKind::Container;
+        ws.id = "wslc-alias".into();
+        let mut docker = ws.clone();
+        docker.environment = EnvironmentKind::Docker;
+        docker.id = "docker".into();
+        docker.memory_bytes = 1200;
+        docker.cpu_percent = 11.0;
+        let rows = [ws, docker];
+        let now = Instant::now();
+        let missed = Probe {
+            id: "wslc-alias".into(),
+            observed_at: now - Duration::from_secs(5),
+            sample: None,
+        };
+
+        // A slow host snapshot can delay rendering after the missed probe.
+        let mut earlier = probe("wslc-alias", "25:10", 10.0, 0.2);
+        earlier.sample.as_mut().unwrap().received = now - Duration::from_secs(11);
+        history.containers(2, &[earlier]);
+        history.containers(3, &[probe("docker", "25:10", 10.0, 0.2)]);
+        history.containers(2, std::slice::from_ref(&missed));
+
+        let mut snapshot = crate::snapshot_store::tests::snapshot(60.0);
+        snapshot.environment_summary =
+            history.summarize(&rows, [true; 4], interval, &mut Vec::new());
+        snapshot.environment_summary.set_wsl_cpu(Some(50.0));
+        apply(
+            &mut snapshot,
+            &history,
+            &[(2, "wslc-alias"), (3, "docker")],
+            true,
+            interval,
+        );
+        assert!(history.latest_point(2, "wslc-alias").is_none());
+        assert!(snapshot.cpu_overlap_unresolved);
+        assert_eq!(
+            snapshot.environment_summary.0[2],
+            Some(crate::summary::Usage::default())
+        );
+        let docker_totals = snapshot.environment_summary.0[3].unwrap();
+        assert_eq!(docker_totals.cpu_percent, Some(11.0));
+        assert_eq!(docker_totals.memory_bytes, Some(1200));
+
+        history.containers(2, &[probe("wslc-alias", "25:11", 13.0, 0.2)]);
+        let summary = history.summarize(&rows, [true; 4], interval, &mut Vec::new());
+        assert_eq!(summary.0[2].unwrap().memory_bytes, Some(1500));
+        history.containers(2, &[missed]);
+        history.containers(2, &[]);
+        assert!(history.missed_probes.is_empty());
+    }
+
+    #[test]
+    fn identical_full_id_without_cgroup_probe_hides_uncertain_wslc_totals() {
+        let interval = Duration::from_secs(3);
+        let id = "a".repeat(64);
+        let mut ws = crate::query::tests::row("same", 12.0, 1500);
+        ws.environment = EnvironmentKind::WslContainer;
+        ws.kind = ResourceKind::Container;
+        ws.id = id.clone();
+        let mut docker = ws.clone();
+        docker.environment = EnvironmentKind::Docker;
+        docker.memory_bytes = 1200;
+        let rows = [ws, docker];
+        let mut history = History::default();
+        history.containers(3, &[probe(&id, "25:10", 10.0, 0.2)]);
+        history.containers(
+            2,
+            &[Probe {
+                id: id.clone(),
+                observed_at: Instant::now(),
+                sample: None,
+            }],
+        );
+
+        let mut warnings = Vec::new();
+        let [_, _, wslc, docker] = history
+            .summarize(&rows, [true; 4], interval, &mut warnings)
+            .0;
+        assert!(wslc.is_none());
+        assert_eq!(docker.unwrap().cpu_percent, Some(12.0));
+        assert_eq!(docker.unwrap().memory_bytes, Some(1200));
+        assert_eq!(warnings.len(), 1);
+
+        let [_, _, wslc, docker] = history
+            .summarize(&rows, [true, true, true, false], interval, &mut Vec::new())
+            .0;
+        assert_eq!(wslc.unwrap().memory_bytes, Some(1500));
+        assert!(docker.is_none());
+
+        history.containers(2, &[probe(&id, "25:11", 13.0, 0.2)]);
+        let summary = history.summarize(&rows, [true; 4], interval, &mut Vec::new());
+        assert_eq!(summary.0[2].unwrap().memory_bytes, Some(1500));
     }
 
     #[test]
@@ -228,7 +396,42 @@ mod tests {
     }
 
     #[test]
-    fn fallback_keeps_inclusive_values_and_memory_and_marks_overlap() {
+    fn verified_separate_kernel_keeps_independent_cpu_readings() {
+        let mut history = history();
+        let mut foreign = probe("wslc", "25:11", 19.2, 0.1);
+        foreign.sample.as_mut().unwrap().boot = "other-boot".into();
+        history.containers(2, &[foreign]);
+        let interval = Duration::from_secs(3);
+        assert!(!history.all_on_separate_kernels(&[(2, "wslc"), (3, "docker")], interval));
+
+        let mut snapshot = crate::snapshot_store::tests::snapshot(60.0);
+        snapshot.environment_summary = crate::summary::EnvironmentSummary(
+            [Some(crate::summary::Usage {
+                cpu_percent: Some(12.0),
+                memory_bytes: Some(1234),
+            }); 4],
+        );
+        apply(&mut snapshot, &history, &[(2, "wslc")], true, interval);
+        assert!(!snapshot.cpu_overlap_unresolved);
+        snapshot.environment_summary.0[3] = None;
+        apply(&mut snapshot, &history, &[(2, "wslc")], false, interval);
+        assert!(snapshot.cpu_overlap_unresolved);
+        assert!(snapshot
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("container collection unavailable")));
+        assert_eq!(
+            snapshot.environment_summary.0[1].unwrap().cpu_percent,
+            Some(12.0)
+        );
+        assert_eq!(
+            snapshot.environment_summary.0[2].unwrap().cpu_percent,
+            Some(12.0)
+        );
+    }
+
+    #[test]
+    fn fallback_hides_overlapping_wsl_cpu_and_preserves_memory() {
         let mut snapshot = crate::snapshot_store::tests::snapshot(60.0);
         snapshot.environment_summary = crate::summary::EnvironmentSummary(
             [Some(crate::summary::Usage {
@@ -244,8 +447,9 @@ mod tests {
             Duration::from_secs(3),
         );
         assert!(snapshot.cpu_overlap_unresolved);
+        assert_eq!(snapshot.environment_summary.0[1].unwrap().cpu_percent, None);
         assert_eq!(
-            snapshot.environment_summary.0[1].unwrap().cpu_percent,
+            snapshot.environment_summary.0[3].unwrap().cpu_percent,
             Some(12.0)
         );
         assert_eq!(
@@ -333,6 +537,8 @@ impl Series {
 pub struct History {
     kernel: Series,
     containers: BTreeMap<(usize, String), Series>,
+    // One missed observation can preserve identity, but never the CPU baseline.
+    missed_probes: BTreeMap<(usize, String), (Point, Instant)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -349,7 +555,8 @@ pub fn apply(
     ready: bool,
     interval: Duration,
 ) {
-    if targets.is_empty() && ready {
+    // A verified separate kernel contributes nothing to WSL CPU.
+    if ready && history.all_on_separate_kernels(targets, interval) {
         return;
     }
     let complete = snapshot.environment_summary.0[1]
@@ -375,14 +582,89 @@ pub fn apply(
         }
         Err(reason) => {
             snapshot.cpu_overlap_unresolved = true;
-            snapshot.warnings.push(format!(
-                "WSL* CPU overlap unresolved: {reason}; showing inclusive observations"
-            ));
+            // Container rows can carry CPU even if their header total is unavailable.
+            if !history.all_on_separate_kernels(targets, interval) {
+                snapshot.environment_summary.set_wsl_cpu(None);
+            }
+            snapshot
+                .warnings
+                .push(format!("WSL* CPU overlap unresolved: {reason}"));
         }
     }
 }
 
 impl History {
+    pub fn summarize(
+        &self,
+        rows: &[ResourceUsage],
+        mut available: [bool; 4],
+        interval: Duration,
+        warnings: &mut Vec<String>,
+    ) -> EnvironmentSummary {
+        if !(available[2] && available[3]) {
+            return EnvironmentSummary::collect(rows, available);
+        }
+
+        let max_age = interval.max(Duration::from_secs(2)) * 2 + Duration::from_secs(1);
+        let docker: BTreeMap<_, _> = rows
+            .iter()
+            .filter(|row| {
+                row.environment == EnvironmentKind::Docker && row.kind == ResourceKind::Container
+            })
+            .map(|row| (row.id.as_str(), self.cgroup_identity(3, &row.id, max_age)))
+            .collect();
+        let docker_groups: BTreeSet<_> = docker.values().flatten().copied().collect();
+        let unique_rows = rows
+            .iter()
+            .filter(|row| {
+                if row.environment != EnvironmentKind::WslContainer
+                    || row.kind != ResourceKind::Container
+                {
+                    return true;
+                }
+                let group = self.cgroup_identity(2, &row.id, max_age);
+                if group.is_some_and(|group| docker_groups.contains(&group)) {
+                    return false;
+                }
+                if row.id.len() == 64
+                    && row.id.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    && docker.contains_key(row.id.as_str())
+                    && (self.latest_point(2, &row.id).is_none()
+                        || self.latest_point(3, &row.id).is_none())
+                {
+                    available[2] = false;
+                }
+                true
+            })
+            .collect::<Vec<_>>();
+        if !available[2] {
+            warnings.push("WSLC totals unavailable: Docker reports the same container ID and cgroup identity could not be verified".into());
+        }
+        EnvironmentSummary::collect(unique_rows, available)
+    }
+
+    fn latest_point(&self, environment: usize, id: &str) -> Option<&Point> {
+        self.containers.get(&(environment, id.into()))?.0.back()
+    }
+
+    fn cgroup_identity(
+        &self,
+        environment: usize,
+        id: &str,
+        max_age: Duration,
+    ) -> Option<(&str, &str)> {
+        let point = self.latest_point(environment, id).or_else(|| {
+            self.missed_probes
+                .get(&(environment, id.into()))
+                .filter(|(point, missed_at)| {
+                    missed_at.duration_since(point.received) <= max_age
+                        && missed_at.elapsed() <= max_age
+                })
+                .map(|(point, _)| point)
+        })?;
+        Some((&point.boot, &point.identity))
+    }
+
     pub fn kernel(&mut self, sample: Option<&linux_cpu::Sample>) {
         let Some(sample) = sample else {
             self.kernel.0.clear();
@@ -402,14 +684,42 @@ impl History {
         let ids: BTreeSet<_> = probes.iter().map(|p| p.id.as_str()).collect();
         self.containers
             .retain(|(env, id), _| *env != environment || ids.contains(id.as_str()));
+        self.missed_probes.retain(|(env, _), _| *env != environment);
         for probe in probes {
             let key = (environment, probe.id.clone());
             if let Some(point) = &probe.sample {
                 self.containers.entry(key).or_default().push(point.clone());
-            } else {
-                self.containers.remove(&key);
+            } else if let Some(point) = self
+                .containers
+                .remove(&key)
+                .and_then(|mut series| series.0.pop_back())
+            {
+                self.missed_probes.insert(key, (point, probe.observed_at));
             }
         }
+    }
+
+    fn all_on_separate_kernels(&self, targets: &[(usize, &str)], interval: Duration) -> bool {
+        if targets.is_empty() {
+            return true;
+        }
+        let max_age = interval.max(Duration::from_secs(2)) * 2 + Duration::from_secs(1);
+        let Some(kernel) = self
+            .kernel
+            .0
+            .back()
+            .filter(|p| p.received.elapsed() <= max_age)
+        else {
+            return false;
+        };
+        targets.iter().all(|(env, id)| {
+            self.containers
+                .get(&(*env, (*id).into()))
+                .and_then(|series| series.0.back())
+                .is_some_and(|point| {
+                    point.boot != kernel.boot && point.received.elapsed() <= max_age
+                })
+        })
     }
 
     pub fn exclusive(

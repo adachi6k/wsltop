@@ -105,7 +105,7 @@ pub fn flat_with_rows(
                     .filter(|process| {
                         process.environment == row.environment
                             && process.kind == crate::model::ResourceKind::Process
-                            && process.source.as_deref() == Some(row.id.as_str())
+                            && process.container_parent_id() == Some(row.id.as_str())
                     })
                     .collect();
                 for process in &displayed {
@@ -391,6 +391,8 @@ fn display_name(row: &ResourceUsage) -> String {
                 EnvironmentKind::Docker | EnvironmentKind::WslContainer
             ) && !(row.kind == crate::model::ResourceKind::Container
                 && crate::buildkit::executor_id(&row.id).is_some())
+                && source != "wsl"
+                && !source.starts_with("wsl:")
             {
                 crate::buildkit::executor_id(source)
                     .unwrap_or(source)
@@ -483,6 +485,7 @@ mod tests {
             id: "container:33390".to_string(),
             pid: Some(33390),
             start_id: None,
+            docker_container_ids: Vec::new(),
             ppid: Some(1),
             name: "simx".to_string(),
             args: Some("simx".to_string()),
@@ -511,6 +514,7 @@ mod tests {
             id: "42".into(),
             pid: Some(42),
             start_id: None,
+            docker_container_ids: Vec::new(),
             ppid: None,
             name: "worker".into(),
             args: None,
@@ -592,6 +596,7 @@ mod tests {
             id: "container".into(),
             pid: None,
             start_id: None,
+            docker_container_ids: Vec::new(),
             ppid: None,
             name: "work".into(),
             args: None,
@@ -623,6 +628,7 @@ mod tests {
             id: "windows-app:test".into(),
             pid: None,
             start_id: None,
+            docker_container_ids: Vec::new(),
             ppid: None,
             name: "Test".into(),
             args: None,
@@ -661,6 +667,7 @@ mod tests {
             id: "windows-app:test".into(),
             pid: None,
             start_id: None,
+            docker_container_ids: Vec::new(),
             ppid: None,
             name: "Test".into(),
             args: None,
@@ -692,6 +699,7 @@ mod tests {
             id: "windows-app:test".into(),
             pid: None,
             start_id: None,
+            docker_container_ids: Vec::new(),
             ppid: None,
             name: "Test".into(),
             args: None,
@@ -721,6 +729,7 @@ mod tests {
             id: "42".into(),
             pid: Some(42),
             start_id: Some(42),
+            docker_container_ids: Vec::new(),
             ppid: None,
             name: "msedgewebview2".into(),
             args: None,
@@ -761,6 +770,7 @@ mod tests {
             id: "unknown".into(),
             pid: None,
             start_id: None,
+            docker_container_ids: Vec::new(),
             ppid: None,
             name: "worker".into(),
             args: None,
@@ -791,6 +801,7 @@ mod tests {
             id: "windows-app:idle".into(),
             pid: None,
             start_id: None,
+            docker_container_ids: Vec::new(),
             ppid: None,
             name: "IdleApp".into(),
             args: None,
