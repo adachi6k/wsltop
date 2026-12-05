@@ -92,7 +92,7 @@ for d in /proc/[0-9]*; do
     {{
         while IFS= read -r group; do
             case "$group" in
-                *:/docker/buildkit/*)
+                *:/docker/buildkit/*|*/docker/*|*/docker-*.scope*)
                     printf '\n{BUILD_MARKER}%s ' "$group"
                     cat "$d/stat" 2>/dev/null || :
                     printf '\n'
@@ -145,6 +145,7 @@ fn parse_snapshot(source: Option<&str>, text: &str) -> Result<Snapshot, Box<dyn 
     let page_size = header.get(1).ok_or("missing page size")?.parse::<u64>()?;
     let mut processes = Vec::new();
     let mut builds = std::collections::HashMap::new();
+    let mut containers = std::collections::HashMap::new();
     for stat in lines {
         let (cgroup, stat) = match stat.strip_prefix(BUILD_MARKER) {
             Some(record) => match record.split_once(' ') {
@@ -179,10 +180,13 @@ fn parse_snapshot(source: Option<&str>, text: &str) -> Result<Snapshot, Box<dyn 
         if let Some(cgroup) = cgroup {
             if let Some(build_source) = crate::buildkit::source(cgroup, source) {
                 builds.insert((pid, start_id), build_source);
+            } else if let Some(id) = crate::docker::cgroup_container_id(cgroup) {
+                containers.insert((pid, start_id), id.to_owned());
             }
             continue;
         }
         processes.push(ProcessSample {
+            docker_container_id: None,
             key: ProcessKey {
                 environment: EnvironmentKind::Wsl,
                 source: source.map(str::to_string),
@@ -195,7 +199,9 @@ fn parse_snapshot(source: Option<&str>, text: &str) -> Result<Snapshot, Box<dyn 
         });
     }
     for process in &mut processes {
-        if let Some(build_source) = builds.remove(&(process.key.pid, process.key.start_id)) {
+        let generation = (process.key.pid, process.key.start_id);
+        process.docker_container_id = containers.remove(&generation);
+        if let Some(build_source) = builds.remove(&generation) {
             process.key.environment = EnvironmentKind::Docker;
             process.key.source = Some(build_source);
         }
@@ -233,6 +239,58 @@ fn decode_wsl_text(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn matches_docker_membership_across_pid_namespaces_and_excludes_its_wsl_rss() {
+        use crate::summary::EnvironmentSummary;
+
+        let id = "a".repeat(64);
+        let other_id = "b".repeat(64);
+        let fields = "S 1 1 1 0 0 0 0 0 0 0 100 20 0 0 0 0 0 0 777 0 3";
+        let marker = super::BUILD_MARKER;
+        let text = format!(
+            "100 4096
+25954 (clang++) {fields}
+{marker}0::/docker/{id}/child 25954 (clang++) {fields}
+             26095 (clang++) {fields}
+{marker}7:memory:/system.slice/docker-{id}.scope 26095 (clang++) {fields}
+             25955 (clang++) {fields}
+{marker}0::/docker/{other_id} 25955 (clang++) {fields}
+             25956 (clang++) {fields}
+{marker}0::/docker/{id}-partial 25956 (clang++) {fields}
+             25957 (dockerd) {fields}
+{marker}0::/docker/{id} 25957 (stale) {}
+",
+            fields.replace("777", "778")
+        );
+        let snapshot = parse_snapshot(Some("docker-desktop"), &text).unwrap();
+        let mut rows = crate::sampler::calculate_usage_with_elapsed(&snapshot, &snapshot, 16, 1.0);
+        let mut container = crate::query::tests::row("compiler", 20.0, 60_000);
+        container.environment = crate::model::EnvironmentKind::Docker;
+        container.kind = crate::model::ResourceKind::Container;
+        container.id = id;
+        let mut child = container.clone();
+        child.kind = crate::model::ResourceKind::Process;
+        child.pid = Some(18379);
+        let containers = [crate::model::ContainerProcessUsage {
+            resource: container.clone(),
+            processes: vec![child],
+            host_pids: Vec::new(),
+        }];
+
+        crate::docker::exclude_wsl_processes(&mut rows, &[]);
+        assert_eq!(rows.len(), 5);
+        crate::docker::exclude_wsl_processes(&mut rows, &containers);
+        let tree = crate::attribution::build_tree_with_docker(16, &[], &rows, &[], &containers);
+        assert_eq!(tree.docker_groups[0].children[0].pid, Some(18379));
+        assert_eq!(
+            rows.iter().map(|row| row.pid.unwrap()).collect::<Vec<_>>(),
+            [25955, 25956, 25957]
+        );
+        rows.push(container);
+        let summary = EnvironmentSummary::collect(&rows, [true; 4]);
+        assert_eq!(summary.0[1].unwrap().memory_bytes, Some(3 * 12288));
+        assert_eq!(summary.0[3].unwrap().memory_bytes, Some(60_000));
+    }
     #[test]
     fn buildkit_membership_requires_the_same_process_generation() {
         let stat = |pid, start| {

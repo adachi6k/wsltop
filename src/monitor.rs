@@ -412,6 +412,9 @@ fn merge_docker_usage(
         }
         None => (Vec::new(), false),
     };
+    if enabled {
+        docker::exclude_wsl_processes(linux, &containers);
+    }
     containers.extend(crate::buildkit::take_usage(linux, enabled));
     (containers, enabled && cli_complete && linux_complete)
 }
@@ -549,6 +552,7 @@ mod tests {
             id: name.to_string(),
             pid: Some(1),
             start_id: None,
+            docker_container_id: None,
             ppid: None,
             name: name.to_string(),
             args: None,

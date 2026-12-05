@@ -82,6 +82,7 @@ pub fn take_usage(rows: &mut Vec<ResourceUsage>, enabled: bool) -> Vec<Container
                     id,
                     pid: None,
                     start_id: None,
+                    docker_container_id: None,
                     ppid: None,
                     name: format!("BuildKit {executor}"),
                     args: None,
@@ -178,6 +179,7 @@ mod tests {
             system_cpu: None,
             captured_at: captured_at + std::time::Duration::from_secs(offset),
             processes: vec![crate::model::ProcessSample {
+                docker_container_id: None,
                 key: crate::model::ProcessKey {
                     environment: if cgroup.is_some() {
                         EnvironmentKind::Docker

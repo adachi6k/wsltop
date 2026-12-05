@@ -27,6 +27,48 @@ pub struct DockerUsage {
     pub warnings: Vec<String>,
 }
 
+/// Match complete Docker cgroup components in the cgroupfs and systemd layouts.
+pub fn cgroup_container_id(cgroups: &str) -> Option<&str> {
+    cgroups.lines().find_map(|line| {
+        let mut fields = line.splitn(3, ':');
+        fields.next()?.parse::<u32>().ok()?;
+        fields.next()?;
+        let path = fields.next()?;
+        let mut parent = "";
+        for component in path.split('/') {
+            let id = if parent == "docker" {
+                Some(component)
+            } else {
+                component
+                    .strip_prefix("docker-")
+                    .and_then(|scope| scope.strip_suffix(".scope"))
+            };
+            if let Some(id) = id.filter(|id| {
+                id.len() == 64
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }) {
+                return Some(id);
+            }
+            parent = component;
+        }
+        None
+    })
+}
+
+pub fn exclude_wsl_processes(rows: &mut Vec<ResourceUsage>, containers: &[ContainerProcessUsage]) {
+    let active_ids: std::collections::HashSet<_> = containers
+        .iter()
+        .map(|item| item.resource.id.as_str())
+        .collect();
+    rows.retain(|row| {
+        !row.docker_container_id
+            .as_deref()
+            .is_some_and(|id| active_ids.contains(id))
+    });
+}
+
 pub fn usage(host_logical_cpu_count: u32) -> Result<(DockerUsage, bool), Box<dyn Error>> {
     let result = aggregate_usage(host_logical_cpu_count)?;
     Ok(with_details(result, |result| {
@@ -223,6 +265,7 @@ fn parse_top(
                 id: format!("{container_id}:{pid}"),
                 pid: Some(pid),
                 start_id: None,
+                docker_container_id: None,
                 ppid: Some(ppid),
                 name: command.to_string(),
                 args: Some(args),
@@ -277,6 +320,7 @@ fn parse_stats(input: &[u8], host_cpu_count: u32) -> Result<Vec<ResourceUsage>, 
                 id: raw.id,
                 pid: None,
                 start_id: None,
+                docker_container_id: None,
                 ppid: None,
                 name: raw.name,
                 args: None,

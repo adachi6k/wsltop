@@ -228,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn fallback_keeps_inclusive_values_and_memory_and_marks_overlap() {
+    fn fallback_hides_overlapping_wsl_cpu_and_preserves_memory() {
         let mut snapshot = crate::snapshot_store::tests::snapshot(60.0);
         snapshot.environment_summary = crate::summary::EnvironmentSummary(
             [Some(crate::summary::Usage {
@@ -244,8 +244,9 @@ mod tests {
             Duration::from_secs(3),
         );
         assert!(snapshot.cpu_overlap_unresolved);
+        assert_eq!(snapshot.environment_summary.0[1].unwrap().cpu_percent, None);
         assert_eq!(
-            snapshot.environment_summary.0[1].unwrap().cpu_percent,
+            snapshot.environment_summary.0[3].unwrap().cpu_percent,
             Some(12.0)
         );
         assert_eq!(
@@ -375,9 +376,17 @@ pub fn apply(
         }
         Err(reason) => {
             snapshot.cpu_overlap_unresolved = true;
-            snapshot.warnings.push(format!(
-                "WSL* CPU overlap unresolved: {reason}; showing inclusive observations"
-            ));
+            let container_cpu_visible = targets.iter().any(|(env, _)| {
+                snapshot.environment_summary.0[*env]
+                    .and_then(|usage| usage.cpu_percent)
+                    .is_some()
+            });
+            if container_cpu_visible {
+                snapshot.environment_summary.set_wsl_cpu(None);
+            }
+            snapshot
+                .warnings
+                .push(format!("WSL* CPU overlap unresolved: {reason}"));
         }
     }
 }

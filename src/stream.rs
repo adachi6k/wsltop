@@ -370,6 +370,9 @@ impl Aggregate {
         let mut linux = self.linux.clone();
         linux.extend(self.extra_wsl.values().flatten().cloned());
         let mut docker = self.docker.resources.clone();
+        if !config.no_docker {
+            docker::exclude_wsl_processes(&mut linux, &docker);
+        }
         let builds = crate::buildkit::take_usage(&mut linux, !config.no_docker);
         docker.extend(builds);
         let hosts: Vec<_> = self
@@ -1135,6 +1138,7 @@ mod tests {
             id: id.into(),
             pid: None,
             start_id: None,
+            docker_container_id: None,
             ppid: None,
             name: id.into(),
             args: None,
@@ -1209,6 +1213,7 @@ mod tests {
     #[test]
     fn no_docker_additional_delta_survives_changing_buildkit_cgroup_metadata() {
         let process = |environment, source, cpu_time_secs| crate::model::ProcessSample {
+            docker_container_id: None,
             key: crate::model::ProcessKey {
                 environment,
                 source,
@@ -1347,6 +1352,7 @@ mod tests {
             id: "1".into(),
             pid: Some(1),
             start_id: None,
+            docker_container_id: None,
             ppid: None,
             name: "work".into(),
             args: None,

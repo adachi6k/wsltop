@@ -54,9 +54,9 @@ must not be summed into a host total.
 
 System summaries expose `cpu_overlap_unresolved`. When false and containers are
 present, verified leaf-cgroup CPU is separated from WSL over a common interpolated
-window. When true, original inclusive observations remain and snapshot warnings
-explain the missing evidence. This affects summary CPU only; resource rows and
-RAM retain their existing accounting. See [CPU accounting](cpu-accounting.md#container-overlap).
+window. When true, WSL CPU is null alongside a container CPU reading and
+snapshot warnings explain why. WSL RSS and process rows exclude processes whose
+cgroup matches a collected Docker container. See [CPU accounting](cpu-accounting.md#container-overlap).
 
 ## Integration
 

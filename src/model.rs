@@ -65,6 +65,7 @@ impl Hash for ProcessKey {
 #[derive(Debug, Clone)]
 pub struct ProcessSample {
     pub key: ProcessKey,
+    pub docker_container_id: Option<String>,
     pub name: String,
     pub cpu_time_secs: f64,
     pub memory_bytes: u64,
@@ -156,6 +157,9 @@ pub struct ResourceUsage {
     /// Process creation identity used internally to reject PID reuse.
     #[serde(skip)]
     pub start_id: Option<u64>,
+    /// Docker cgroup membership, independent of PID namespaces.
+    #[serde(skip)]
+    pub docker_container_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ppid: Option<u32>,
     pub name: String,
@@ -205,6 +209,7 @@ mod tests {
             id: "42".into(),
             pid: Some(42),
             start_id: Some(123),
+            docker_container_id: None,
             ppid: None,
             name: "Code".into(),
             args: None,

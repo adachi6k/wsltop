@@ -262,6 +262,7 @@ pub(crate) mod tests {
             id: name.into(),
             pid: Some(1),
             start_id: Some(1),
+            docker_container_id: None,
             ppid: None,
             name: name.into(),
             args: None,

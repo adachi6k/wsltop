@@ -129,12 +129,12 @@ WSL    = common-window kernel CPU - Docker - WSLC
 ```
 
 Only enabled, successfully collected container backends participate. Exact
-cgroup aliases exposed through both backends count once, under Docker. RAM and
-resource/process rows keep their original values. This does not rescale any
+cgroup aliases exposed through both backends count once for CPU, under Docker. This does not rescale any
 value to fit Windows physical CPU.
 
-If any active target cannot be reconciled, the entire guest summary keeps its
-inclusive kernel/CLI values. `WSL*` marks this state without adding a header row;
+If any active target cannot be reconciled, container CPU retains its available
+CLI or process-based values. WSL CPU is unavailable alongside a container CPU
+reading and otherwise retains its kernel value. `WSL*` marks unresolved overlap;
 snapshot warnings explain the failure and MCP exposes `cpu_overlap_unresolved`.
 Foreign kernels, cgroup v1, parent/non-isolated cgroups, missing permissions/tools,
 too many containers and negative residuals all take this path. Negative residuals
@@ -174,17 +174,17 @@ WSL_CPU% = delta_busy_ticks / CLK_TCK / delta_uptime
 ```
 
 This is the inclusive base. The summary subtracts verified container CPU as
-described in [Container overlap](#container-overlap), or labels the inclusive
-fallback `WSL*` when reconciliation is unavailable.
+described in [Container overlap](#container-overlap) and reports `WSL*` when
+reconciliation is unavailable.
 
 Idle, I/O wait and stolen time are excluded. Guest counters are not added because
 user/nice already include them ([Linux /proc documentation](https://www.kernel.org/doc/html/latest/filesystems/proc.html)).
 Boot identity, CPU topology, clock tick rate and individual counter deltas must
 remain consistent; invalid/missing samples display unavailable, with no fallback
-to a partial process sum. WSL RAM still sums observed process RSS. CPU and RAM
+to a partial process sum. WSL RAM sums observed process RSS after excluding processes whose cgroup matches
+a collected Docker container. CPU and RAM
 availability are independent: either valid metric remains visible when the other
-source is missing or incomplete. Process rows,
-attribution and one-shot JSON keep their existing accounting.
+source is missing or incomplete. Matched Docker processes appear only in Docker details.
 
 This is a guest-kernel observation, not a partition of Windows host CPU. Different
 sampling windows and host/guest accounting can prevent exact agreement. Docker

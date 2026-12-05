@@ -173,8 +173,8 @@ guest performance counters, including short-lived work and system processing.
 `virtual_machines` covers all guest partitions, not just WSL. Missing or
 inconsistent partition samples return null. `environments` must not be added to
 this breakdown. Verified container CPU is separated from WSL using common-window
-cgroup estimates. `cpu_overlap_unresolved` is true when inclusive fallback values
-remain; snapshot warnings explain why. Windows environment CPU remains the process
+cgroup estimates. `cpu_overlap_unresolved` is true when reconciliation fails.
+WSL CPU is null alongside a container CPU reading in this case. Windows environment CPU remains the process
 sum, while TUI Win CPU uses `cpu_breakdown.windows`. See [CPU accounting](cpu-accounting.md).
 
 | Tool | Arguments |
@@ -245,9 +245,9 @@ usage can overlap and must not be added together.
 WSL category CPU starts with the shared kernel total, sampled through the primary
 distribution from `/proc/stat`, including short-lived tasks and kernel work.
 It includes other distributions even with `--wsl-only`. Verified container cgroup
-CPU is separated over a common interpolated window; otherwise inclusive values
-remain and `cpu_overlap_unresolved` is true. WSL RAM remains observed process RSS; process rows keep their existing
-sampling semantics. See [CPU accounting](cpu-accounting.md#wsl-category-cpu).
+CPU is separated over a common interpolated window. If reconciliation fails,
+`cpu_overlap_unresolved` is true and WSL CPU is null alongside container CPU.
+WSL RSS excludes processes whose cgroup matches a collected Docker container. See [CPU accounting](cpu-accounting.md#wsl-category-cpu).
 
 Unknown tools and invalid arguments produce JSON-RPC invalid-params errors before
 collection. Operational failures use `isError: true` and an error object with a
