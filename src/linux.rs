@@ -65,10 +65,12 @@ fn read_process(pid: u32, clock_ticks: f64, page_size: u64) -> io::Result<Proces
         .ok()
         .map(|cgroup| {
             let build = crate::buildkit::source(&cgroup, None);
-            let container = crate::docker::cgroup_container_id(&cgroup).map(str::to_owned);
+            let container: Vec<_> = crate::docker::cgroup_container_ids(&cgroup)
+                .map(str::to_owned)
+                .collect();
             (build, container)
         })
-        .filter(|(build, container)| build.is_some() || container.is_some())
+        .filter(|(build, container)| build.is_some() || !container.is_empty())
         .filter(|_| {
             // Bracket cgroup membership with the process generation, so PID
             // reuse cannot attach an unrelated process to a build.
@@ -78,9 +80,9 @@ fn read_process(pid: u32, clock_ticks: f64, page_size: u64) -> io::Result<Proces
             })
         });
 
-    let (build_source, docker_container_id) = cgroup.unwrap_or_default();
+    let (build_source, docker_container_ids) = cgroup.unwrap_or_default();
     Ok(ProcessSample {
-        docker_container_id,
+        docker_container_ids,
         key: ProcessKey {
             environment: if build_source.is_some() {
                 EnvironmentKind::Docker

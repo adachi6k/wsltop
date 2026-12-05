@@ -413,6 +413,13 @@ mod tests {
         );
         apply(&mut snapshot, &history, &[(2, "wslc")], true, interval);
         assert!(!snapshot.cpu_overlap_unresolved);
+        snapshot.environment_summary.0[3] = None;
+        apply(&mut snapshot, &history, &[(2, "wslc")], false, interval);
+        assert!(snapshot.cpu_overlap_unresolved);
+        assert!(snapshot
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("container collection unavailable")));
         assert_eq!(
             snapshot.environment_summary.0[1].unwrap().cpu_percent,
             Some(12.0)
@@ -575,12 +582,8 @@ pub fn apply(
         }
         Err(reason) => {
             snapshot.cpu_overlap_unresolved = true;
-            let container_cpu_visible = targets.iter().any(|(env, _)| {
-                snapshot.environment_summary.0[*env]
-                    .and_then(|usage| usage.cpu_percent)
-                    .is_some()
-            });
-            if container_cpu_visible {
+            // Container rows can carry CPU even if their header total is unavailable.
+            if !history.all_on_separate_kernels(targets, interval) {
                 snapshot.environment_summary.set_wsl_cpu(None);
             }
             snapshot

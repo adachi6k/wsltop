@@ -27,45 +27,62 @@ pub struct DockerUsage {
     pub warnings: Vec<String>,
 }
 
-/// Match complete Docker cgroup components in the cgroupfs and systemd layouts.
-pub fn cgroup_container_id(cgroups: &str) -> Option<&str> {
-    cgroups.lines().find_map(|line| {
-        let mut fields = line.splitn(3, ':');
-        fields.next()?.parse::<u32>().ok()?;
-        fields.next()?;
-        let path = fields.next()?;
-        let mut parent = "";
-        for component in path.split('/') {
-            let id = if parent == "docker" {
-                Some(component)
-            } else {
-                component
-                    .strip_prefix("docker-")
-                    .and_then(|scope| scope.strip_suffix(".scope"))
-            };
-            if let Some(id) = id.filter(|id| {
-                id.len() == 64
-                    && id
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            }) {
-                return Some(id);
-            }
-            parent = component;
-        }
-        None
-    })
+/// Return exact ID candidates from cgroupfs components and systemd scopes.
+pub fn cgroup_container_ids(cgroups: &str) -> impl Iterator<Item = &str> {
+    cgroups
+        .split(['\n', '\0'])
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, ':');
+            fields.next()?.parse::<u32>().ok()?;
+            fields.next()?;
+            fields.next()
+        })
+        .flat_map(|path| path.split('/'))
+        .filter_map(|component| {
+            let id = component
+                .strip_prefix("docker-")
+                .and_then(|scope| scope.strip_suffix(".scope"))
+                .unwrap_or(component);
+            (id.len() == 64
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+            .then_some(id)
+        })
 }
 
-pub fn exclude_wsl_processes(rows: &mut Vec<ResourceUsage>, containers: &[ContainerProcessUsage]) {
-    let active_ids: std::collections::HashSet<_> = containers
+pub fn attach_wsl_processes(
+    rows: &mut Vec<ResourceUsage>,
+    containers: &mut [ContainerProcessUsage],
+) {
+    let matches: std::collections::HashMap<_, _> = containers
         .iter()
-        .map(|item| item.resource.id.as_str())
+        .enumerate()
+        .map(|(index, item)| (item.resource.id.clone(), (index, item.processes.is_empty())))
         .collect();
+    if matches.is_empty() {
+        return;
+    }
     rows.retain(|row| {
-        !row.docker_container_id
-            .as_deref()
-            .is_some_and(|id| active_ids.contains(id))
+        let Some(&(index, needs_details)) = row
+            .docker_container_ids
+            .iter()
+            .find_map(|id| matches.get(id))
+        else {
+            return true;
+        };
+        if needs_details {
+            let mut child = row.clone();
+            child.environment = EnvironmentKind::Docker;
+            // Preserve the namespace of this PID, including in resource identity.
+            child.source = Some(
+                row.source
+                    .as_ref()
+                    .map_or_else(|| "wsl".into(), |distro| format!("wsl:{distro}")),
+            );
+            containers[index].processes.push(child);
+        }
+        false
     });
 }
 
@@ -265,7 +282,7 @@ fn parse_top(
                 id: format!("{container_id}:{pid}"),
                 pid: Some(pid),
                 start_id: None,
-                docker_container_id: None,
+                docker_container_ids: Vec::new(),
                 ppid: Some(ppid),
                 name: command.to_string(),
                 args: Some(args),
@@ -320,7 +337,7 @@ fn parse_stats(input: &[u8], host_cpu_count: u32) -> Result<Vec<ResourceUsage>, 
                 id: raw.id,
                 pid: None,
                 start_id: None,
-                docker_container_id: None,
+                docker_container_ids: Vec::new(),
                 ppid: None,
                 name: raw.name,
                 args: None,

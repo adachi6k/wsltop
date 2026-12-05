@@ -383,13 +383,16 @@ These example values are **not an exact additive breakdown of host CPU**:
   cgroup CPU is subtracted from this total and displayed in its own column.
 - `WSLC` and `Docker` use common-window cgroup rates when overlap is resolved;
   otherwise they retain CLI container statistics. Child process rows are excluded.
-- `WSL*` marks unresolved CPU overlap. WSL CPU shows N/A alongside a container
-  CPU reading when a common-window subtraction is unavailable.
+- `WSL*` marks unresolved CPU overlap. WSL CPU shows N/A when a collected
+  container could share the WSL kernel and a common-window subtraction is unavailable.
 - Even without container overlap, Win root time and WSL guest-kernel time are
   not an additive physical-CPU breakdown; see [CPU accounting](docs/cpu-accounting.md#wsl-category-cpu).
 - Environment RAM values are Windows working sets, WSL RSS, and container CLI memory
   statistics respectively. WSL RSS excludes processes whose cgroup matches a
-  collected Docker container. Shared pages and overlapping observations mean these
+  collected Docker container. When Docker process details are unavailable, the
+  Docker group can show processes sampled from WSL, labeled with their WSL PID
+  namespace. A Docker stats failure leaves those processes in WSL. Shared pages
+  and overlapping observations mean these
   values must not be summed or subtracted from host physical RAM.
 
 `RAM` is physical total minus available memory, collected using

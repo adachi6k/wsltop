@@ -8,7 +8,7 @@ use std::time::Instant;
 // Longer than Linux TASK_COMM_LEN (16 bytes including the terminator), so a
 // task name containing newlines cannot impersonate the system-section boundary.
 const SYSTEM_MARKER: &str = "\nWSLTOP_SYSTEM_COUNTERS_BEGIN\n";
-const BUILD_MARKER: &str = "WSLTOP_DOCKER_BUILD ";
+const CGROUP_MARKER: &str = "WSLTOP_CGROUP_MEMBERSHIP ";
 
 fn wsl_command() -> Command {
     #[allow(unused_mut)]
@@ -83,6 +83,7 @@ pub fn snapshot(distro: &str, source: Option<&str>) -> Result<Snapshot, Box<dyn 
 }
 
 fn snapshot_script(primary: bool) -> String {
+    let id = "[0-9a-f]".repeat(64);
     let script = format!(
         r#"clock_ticks=$(getconf CLK_TCK) || exit
 page_size=$(getconf PAGESIZE) || exit
@@ -90,15 +91,20 @@ printf '%s %s\n' "$clock_ticks" "$page_size" || exit
 for d in /proc/[0-9]*; do
     cat "$d/stat" 2>/dev/null || continue
     {{
+        matched=
         while IFS= read -r group; do
-            case "$group" in
-                *:/docker/buildkit/*|*/docker/*|*/docker-*.scope*)
-                    printf '\n{BUILD_MARKER}%s ' "$group"
-                    cat "$d/stat" 2>/dev/null || :
-                    printf '\n'
+            case "$group/" in
+                *:/docker/buildkit/*|*/{id}/*|*/docker-{id}.scope/*)
+                    [ -n "$matched" ] || printf '\n{CGROUP_MARKER}'
+                    matched=1
+                    printf '%s\000' "$group"
                     ;;
             esac
         done < "$d/cgroup"
+        if [ -n "$matched" ]; then
+            cat "$d/stat" 2>/dev/null || :
+            printf '\n'
+        fi
     }} 2>/dev/null || :
 done"#
     );
@@ -147,8 +153,8 @@ fn parse_snapshot(source: Option<&str>, text: &str) -> Result<Snapshot, Box<dyn 
     let mut builds = std::collections::HashMap::new();
     let mut containers = std::collections::HashMap::new();
     for stat in lines {
-        let (cgroup, stat) = match stat.strip_prefix(BUILD_MARKER) {
-            Some(record) => match record.split_once(' ') {
+        let (cgroup, stat) = match stat.strip_prefix(CGROUP_MARKER) {
+            Some(record) => match record.rsplit_once('\0') {
                 Some((cgroup, stat)) => (Some(cgroup), stat),
                 None => continue,
             },
@@ -178,15 +184,21 @@ fn parse_snapshot(source: Option<&str>, text: &str) -> Result<Snapshot, Box<dyn 
             continue;
         };
         if let Some(cgroup) = cgroup {
-            if let Some(build_source) = crate::buildkit::source(cgroup, source) {
+            if let Some(build_source) = cgroup
+                .split('\0')
+                .find_map(|group| crate::buildkit::source(group, source))
+            {
                 builds.insert((pid, start_id), build_source);
-            } else if let Some(id) = crate::docker::cgroup_container_id(cgroup) {
-                containers.insert((pid, start_id), id.to_owned());
+            } else {
+                let candidates: Vec<_> = crate::docker::cgroup_container_ids(cgroup)
+                    .map(str::to_owned)
+                    .collect();
+                containers.insert((pid, start_id), candidates);
             }
             continue;
         }
         processes.push(ProcessSample {
-            docker_container_id: None,
+            docker_container_ids: Vec::new(),
             key: ProcessKey {
                 environment: EnvironmentKind::Wsl,
                 source: source.map(str::to_string),
@@ -200,7 +212,7 @@ fn parse_snapshot(source: Option<&str>, text: &str) -> Result<Snapshot, Box<dyn 
     }
     for process in &mut processes {
         let generation = (process.key.pid, process.key.start_id);
-        process.docker_container_id = containers.remove(&generation);
+        process.docker_container_ids = containers.remove(&generation).unwrap_or_default();
         if let Some(build_source) = builds.remove(&generation) {
             process.key.environment = EnvironmentKind::Docker;
             process.key.source = Some(build_source);
@@ -246,19 +258,19 @@ mod tests {
         let id = "a".repeat(64);
         let other_id = "b".repeat(64);
         let fields = "S 1 1 1 0 0 0 0 0 0 0 100 20 0 0 0 0 0 0 777 0 3";
-        let marker = super::BUILD_MARKER;
+        let marker = super::CGROUP_MARKER;
         let text = format!(
             "100 4096
 25954 (clang++) {fields}
-{marker}0::/docker/{id}/child 25954 (clang++) {fields}
+{marker}0::/workloads/{id}/build workers\07:memory:/custom/{other_id}\025954 (clang++) {fields}
              26095 (clang++) {fields}
-{marker}7:memory:/system.slice/docker-{id}.scope 26095 (clang++) {fields}
+{marker}7:memory:/system.slice/docker-{id}.scope\026095 (clang++) {fields}
              25955 (clang++) {fields}
-{marker}0::/docker/{other_id} 25955 (clang++) {fields}
+{marker}0::/docker/{other_id}\025955 (clang++) {fields}
              25956 (clang++) {fields}
-{marker}0::/docker/{id}-partial 25956 (clang++) {fields}
+{marker}0::/docker/{id}-partial\025956 (clang++) {fields}
              25957 (dockerd) {fields}
-{marker}0::/docker/{id} 25957 (stale) {}
+{marker}0::/docker/{id}\025957 (stale) {}
 ",
             fields.replace("777", "778")
         );
@@ -271,15 +283,26 @@ mod tests {
         let mut child = container.clone();
         child.kind = crate::model::ResourceKind::Process;
         child.pid = Some(18379);
-        let containers = [crate::model::ContainerProcessUsage {
+        let mut containers = [crate::model::ContainerProcessUsage {
             resource: container.clone(),
             processes: vec![child],
             host_pids: Vec::new(),
         }];
 
-        crate::docker::exclude_wsl_processes(&mut rows, &[]);
+        crate::docker::attach_wsl_processes(&mut rows, &mut []);
         assert_eq!(rows.len(), 5);
-        crate::docker::exclude_wsl_processes(&mut rows, &containers);
+        let mut fallback_rows = rows.clone();
+        let mut fallback_containers = containers.clone();
+        fallback_containers[0].processes.clear();
+        crate::docker::attach_wsl_processes(&mut fallback_rows, &mut fallback_containers);
+        let [first, second] = fallback_containers[0].processes.as_slice() else {
+            panic!("expected both WSL process observations")
+        };
+        assert_eq!([first.pid, second.pid], [Some(25954), Some(26095)]);
+        assert_eq!(first.source.as_deref(), Some("wsl:docker-desktop"));
+        assert_eq!(fallback_containers[0].resource.memory_bytes, 60_000);
+
+        crate::docker::attach_wsl_processes(&mut rows, &mut containers);
         let tree = crate::attribution::build_tree_with_docker(16, &[], &rows, &[], &containers);
         assert_eq!(tree.docker_groups[0].children[0].pid, Some(18379));
         assert_eq!(
@@ -298,9 +321,9 @@ mod tests {
         };
         let text =
             format!(
-            "100 4096\n{}\n{}0::/docker/buildkit/job1 {}\n{}\n{}0::/docker/buildkit/job1 {}\n{}\n",
-            stat(12897, 777), super::BUILD_MARKER, stat(12897, 777),
-            stat(42, 888), super::BUILD_MARKER, stat(42, 999), stat(43, 111),
+            "100 4096\n{}\n{}0::/docker/buildkit/job1\0{}\n{}\n{}0::/docker/buildkit/job1\0{}\n{}\n",
+            stat(12897, 777), super::CGROUP_MARKER, stat(12897, 777),
+            stat(42, 888), super::CGROUP_MARKER, stat(42, 999), stat(43, 111),
         );
         for distro in [None, Some("docker-desktop")] {
             let snapshot = super::parse_snapshot(distro, &text).unwrap();
@@ -319,7 +342,7 @@ mod tests {
                 assert_eq!(process.key.source.as_deref(), distro);
             }
         }
-        assert!(super::BUILD_MARKER.len() > 16);
+        assert!(super::CGROUP_MARKER.len() > 16);
     }
 
     #[cfg(unix)]
@@ -342,6 +365,17 @@ mod tests {
             .unwrap();
         }
         std::fs::write(dir.join("42/cgroup"), "0::/docker/buildkit/job1\n").unwrap();
+        let id = "a".repeat(64);
+        let other = "b".repeat(64);
+        std::fs::create_dir_all(dir.join("44")).unwrap();
+        std::fs::copy(dir.join("43/stat"), dir.join("44/stat")).unwrap();
+        let stat = std::fs::read_to_string(dir.join("44/stat")).unwrap();
+        std::fs::write(dir.join("44/stat"), stat.replacen("43", "44", 1)).unwrap();
+        std::fs::write(
+            dir.join("44/cgroup"),
+            format!("7:memory:/workloads/{id}/build workers\n5:cpu:/workloads/{other}\n"),
+        )
+        .unwrap();
         let path = dir.to_str().unwrap().replace('\'', "'\\''");
         let script =
             super::snapshot_script(false).replace("/proc/[0-9]*", &format!("'{path}'/[0-9]*"));
@@ -352,7 +386,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(output.status.success());
         let snapshot = super::parse_snapshot_bytes(Some("docker-desktop"), &output.stdout).unwrap();
-        assert_eq!(snapshot.processes.len(), 2);
+        assert_eq!(snapshot.processes.len(), 3);
+        assert_eq!(snapshot.processes[2].docker_container_ids, [id, other]);
+        let protocol = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(protocol.matches(super::CGROUP_MARKER).count(), 2);
         assert_eq!(
             snapshot.processes[0].key.environment,
             crate::model::EnvironmentKind::Docker

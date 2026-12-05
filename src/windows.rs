@@ -151,7 +151,7 @@ fn parse_snapshot(output: &[u8]) -> Result<WindowsSnapshot, Box<dyn Error>> {
                 pid: process.pid,
                 start_id: process.start_id,
             },
-            docker_container_id: None,
+            docker_container_ids: Vec::new(),
             name: process.name,
             cpu_time_secs: process.cpu_time_secs,
             memory_bytes: process.memory_bytes,

@@ -142,8 +142,10 @@ value to fit Windows physical CPU.
 If all active containers are verified to use separate kernels, WSL and container
 CPU readings are independent and remain available. Otherwise, if any active target
 cannot be reconciled, container CPU retains its available
-CLI or process-based values. WSL CPU is unavailable alongside a container CPU
-reading and otherwise retains its kernel value. `WSL*` marks unresolved overlap;
+CLI or process-based values. WSL CPU is unavailable if any collected container
+could share its kernel, including when only the container row has CPU data.
+WSL CPU retains its kernel value when all collected targets are verified to run
+on separate kernels, even during a collector error. `WSL*` marks unresolved overlap;
 snapshot warnings explain the failure and MCP exposes `cpu_overlap_unresolved`.
 Foreign kernels, cgroup v1, parent/non-isolated cgroups, missing permissions/tools,
 too many containers and negative residuals all take this path. Negative residuals
@@ -193,7 +195,10 @@ remain consistent; invalid/missing samples display unavailable, with no fallback
 to a partial process sum. WSL RAM sums observed process RSS after excluding processes whose cgroup matches
 a collected Docker container. CPU and RAM
 availability are independent: either valid metric remains visible when the other
-source is missing or incomplete. Matched Docker processes appear only in Docker details.
+source is missing or incomplete. Matched Docker processes appear only in Docker
+details while Docker stats are available. If the Docker process list is missing,
+sampled WSL processes supply the details with their original PID namespace.
+The Docker memory total continues to come from its container statistics.
 
 This is a guest-kernel observation, not a partition of Windows host CPU. Different
 sampling windows and host/guest accounting can prevent exact agreement. Docker

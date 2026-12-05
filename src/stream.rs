@@ -367,12 +367,25 @@ impl Aggregate {
             }.to_string());
         }
 
+        let ready = |name| !self.pending.contains(name) && !self.errors.contains_key(name);
+        let normalized = self.host_cpu_authoritative;
+        let linux_ready = normalized
+            && ready("current WSL")
+            && (config.wsl_only || ready("additional WSL"))
+            && self.extra_wsl_errors.is_empty()
+            && self.collector_warnings.is_empty();
         let mut linux = self.linux.clone();
         linux.extend(self.extra_wsl.values().flatten().cloned());
-        let mut docker = self.docker.resources.clone();
-        if !config.no_docker {
-            docker::exclude_wsl_processes(&mut linux, &docker);
-        }
+        let docker_stats_available = !config.no_docker
+            && ready("Docker")
+            && self.docker.available
+            && self.docker.warnings.is_empty();
+        let mut docker = if docker_stats_available {
+            self.docker.resources.clone()
+        } else {
+            Vec::new()
+        };
+        docker::attach_wsl_processes(&mut linux, &mut docker);
         let builds = crate::buildkit::take_usage(&mut linux, !config.no_docker);
         docker.extend(builds);
         let hosts: Vec<_> = self
@@ -410,18 +423,7 @@ impl Aggregate {
             );
         }
         resources.extend(docker.iter().map(|item| item.resource.clone()));
-        let ready = |name| !self.pending.contains(name) && !self.errors.contains_key(name);
-        let normalized = self.host_cpu_authoritative;
-        let linux_ready = normalized
-            && ready("current WSL")
-            && (config.wsl_only || ready("additional WSL"))
-            && self.extra_wsl_errors.is_empty()
-            && self.collector_warnings.is_empty();
-        let docker_ready = !config.no_docker
-            && linux_ready
-            && ready("Docker")
-            && self.docker.available
-            && self.docker.warnings.is_empty();
+        let docker_ready = linux_ready && docker_stats_available;
         let mut summary = self.guest_cpu.summarize(
             &resources,
             [
@@ -1140,7 +1142,7 @@ mod tests {
             id: id.into(),
             pid: None,
             start_id: None,
-            docker_container_id: None,
+            docker_container_ids: Vec::new(),
             ppid: None,
             name: id.into(),
             args: None,
@@ -1215,7 +1217,7 @@ mod tests {
     #[test]
     fn no_docker_additional_delta_survives_changing_buildkit_cgroup_metadata() {
         let process = |environment, source, cpu_time_secs| crate::model::ProcessSample {
-            docker_container_id: None,
+            docker_container_ids: Vec::new(),
             key: crate::model::ProcessKey {
                 environment,
                 source,
@@ -1354,7 +1356,7 @@ mod tests {
             id: "1".into(),
             pid: Some(1),
             start_id: None,
-            docker_container_id: None,
+            docker_container_ids: Vec::new(),
             ppid: None,
             name: "work".into(),
             args: None,
@@ -1471,6 +1473,10 @@ mod tests {
         let cli_failed = aggregate.snapshot(&config);
         assert_eq!(cli_failed.resources, snapshot.resources);
         assert!(cli_failed.environment_summary.0[3].is_none());
+        assert_eq!(
+            cli_failed.environment_summary.0[1].unwrap().cpu_percent,
+            None
+        );
         assert!(cli_failed.cpu_overlap_unresolved);
         aggregate.apply(Event::DockerAggregate(normalized(Ok(empty_docker_stats()))));
 
@@ -1832,6 +1838,60 @@ mod tests {
             Err("primary failed".into()),
         )));
         unavailable(&aggregate);
+    }
+
+    #[test]
+    fn docker_stats_failure_restores_wsl_rows_and_memory() {
+        let mut options = config();
+        options.wsl_only = true;
+        options.show_container_processes = true;
+        let mut aggregate = Aggregate::new(&options);
+        let mut container = row(EnvironmentKind::Docker, ResourceKind::Container, "docker");
+        container.memory_bytes = 3000;
+        let mut process = row(EnvironmentKind::Wsl, ResourceKind::Process, "42");
+        process.pid = Some(42);
+        process.docker_container_ids = vec!["docker".into()];
+        process.memory_bytes = 1000;
+        aggregate.apply(Event::Linux(normalized(Ok(vec![process.clone()]))));
+        let stats = || DockerUsage {
+            available: true,
+            resources: vec![ContainerProcessUsage {
+                resource: container.clone(),
+                processes: Vec::new(),
+                host_pids: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        aggregate.apply(Event::DockerAggregate(normalized(Ok(stats()))));
+        let available = aggregate.snapshot(&options);
+        assert_eq!(available.tree.docker_groups[0].children[0].pid, Some(42));
+        assert_eq!(
+            available.tree.docker_groups[0].children[0]
+                .source
+                .as_deref(),
+            Some("wsl")
+        );
+        assert_eq!(
+            available.environment_summary.0[1].unwrap().memory_bytes,
+            Some(0)
+        );
+        assert_eq!(
+            available.environment_summary.0[3].unwrap().memory_bytes,
+            Some(3000)
+        );
+
+        aggregate.apply(Event::DockerAggregate(normalized(Err("offline".into()))));
+        let failed = aggregate.snapshot(&options);
+        assert_eq!(failed.resources, [process]);
+        assert!(failed.tree.docker_groups.is_empty());
+        assert_eq!(
+            failed.environment_summary.0[1].unwrap().memory_bytes,
+            Some(1000)
+        );
+        assert!(failed.environment_summary.0[3].is_none());
+
+        aggregate.apply(Event::DockerAggregate(normalized(Ok(stats()))));
+        assert_eq!(aggregate.snapshot(&options).resources, available.resources);
     }
 
     #[test]
