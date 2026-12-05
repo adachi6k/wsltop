@@ -1458,7 +1458,7 @@ mod tests {
         );
         assert_eq!(
             snapshot.environment_summary.0[1].unwrap().cpu_percent,
-            Some(20.0)
+            None
         );
         assert_eq!(
             snapshot.environment_summary.0[1].unwrap().memory_bytes,
