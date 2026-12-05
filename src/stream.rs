@@ -422,7 +422,7 @@ impl Aggregate {
             && ready("Docker")
             && self.docker.available
             && self.docker.warnings.is_empty();
-        let mut summary = crate::summary::EnvironmentSummary::collect(
+        let mut summary = self.guest_cpu.summarize(
             &resources,
             [
                 !config.wsl_only && ready("Windows"),

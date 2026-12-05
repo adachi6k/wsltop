@@ -348,7 +348,7 @@ impl Monitor {
         }
         resources.extend(docker_usage.into_iter().map(|item| item.resource));
         let mut snapshot = MonitorSnapshot::from_collected(resources, tree, warnings, &self.config);
-        snapshot.environment_summary = crate::summary::EnvironmentSummary::collect(
+        snapshot.environment_summary = guest_cpu.summarize(
             &snapshot
                 .query_source
                 .as_ref()

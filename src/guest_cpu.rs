@@ -1,4 +1,6 @@
 //! Exclusive guest CPU estimates over a common, bracketed kernel-time window.
+use crate::model::{EnvironmentKind, ResourceKind, ResourceUsage};
+use crate::summary::EnvironmentSummary;
 use crate::{command, linux_cpu};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -156,6 +158,61 @@ mod tests {
         assert!((r.wsl - 40.0).abs() < 1e-9);
         assert_eq!(r.wslc, 0.0);
         assert!((r.docker - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn shared_docker_and_wslc_cgroup_counts_once_with_or_without_cpu_reconciliation() {
+        let container = |environment, id: &str, cpu, bytes| {
+            let mut row = crate::query::tests::row(id, cpu, bytes);
+            row.environment = environment;
+            row.kind = ResourceKind::Container;
+            row.id = id.into();
+            row
+        };
+        let rows = [
+            container(EnvironmentKind::Docker, "docker", 11.0, 1200),
+            container(EnvironmentKind::WslContainer, "alias", 12.0, 1500),
+            container(EnvironmentKind::WslContainer, "wslc", 6.0, 400),
+        ];
+        let targets = [(3, "docker"), (2, "alias"), (2, "wslc")];
+        let interval = Duration::from_secs(3);
+        let mut history = history();
+        let docker = history.containers[&(3, "docker".into())].clone();
+        history.containers.insert((2, "alias".into()), docker);
+        for stale in [false, true] {
+            if stale {
+                let series = history.containers.get_mut(&(3, "docker".into())).unwrap();
+                series.0.back_mut().unwrap().received -= Duration::from_secs(60);
+            }
+            let mut snapshot = crate::snapshot_store::tests::snapshot(60.0);
+            snapshot.host_logical_cpu_count = 2;
+            snapshot.environment_summary = history.summarize(&rows, [true; 4]);
+            snapshot.environment_summary.set_wsl_cpu(Some(50.0));
+            apply(&mut snapshot, &history, &targets, true, interval);
+
+            let [_, wsl, wslc, docker] = snapshot.environment_summary.0;
+            assert_eq!(wslc.unwrap().memory_bytes, Some(400));
+            assert_eq!(docker.unwrap().memory_bytes, Some(1200));
+            assert_eq!(snapshot.cpu_overlap_unresolved, stale);
+            assert_eq!(wsl.unwrap().cpu_percent, (!stale).then_some(35.0));
+            let expected = if stale { (6.0, 11.0) } else { (5.0, 10.0) };
+            assert!((wslc.unwrap().cpu_percent.unwrap() - expected.0).abs() < 1e-9);
+            assert!((docker.unwrap().cpu_percent.unwrap() - expected.1).abs() < 1e-9);
+        }
+
+        // Keep the WSLC observation if the Docker summary cannot be reported.
+        let [_, _, wslc, docker] = history.summarize(&rows, [true, true, true, false]).0;
+        assert_eq!(wslc.unwrap().memory_bytes, Some(1900));
+        assert_eq!(wslc.unwrap().cpu_percent, Some(18.0));
+        assert!(docker.is_none());
+
+        // A matching device/inode on a different kernel is a separate cgroup.
+        let series = history.containers.get_mut(&(2, "alias".into())).unwrap();
+        series.0.back_mut().unwrap().boot = "other-boot".into();
+        let [_, _, wslc, docker] = history.summarize(&rows, [true; 4]).0;
+        assert_eq!(wslc.unwrap().memory_bytes, Some(1900));
+        assert_eq!(wslc.unwrap().cpu_percent, Some(18.0));
+        assert_eq!(docker.unwrap().memory_bytes, Some(1200));
     }
 
     #[test]
@@ -421,6 +478,36 @@ pub fn apply(
 }
 
 impl History {
+    pub fn summarize(&self, rows: &[ResourceUsage], available: [bool; 4]) -> EnvironmentSummary {
+        if !(available[2] && available[3]) {
+            return EnvironmentSummary::collect(rows, available);
+        }
+
+        // These probes accompany the collected CLI stats. Identity matching needs
+        // the latest observation from each backend, even when their CPU rates
+        // cannot be reconciled over a common window.
+        let docker_groups: BTreeSet<_> = rows
+            .iter()
+            .filter(|row| {
+                row.environment == EnvironmentKind::Docker && row.kind == ResourceKind::Container
+            })
+            .filter_map(|row| self.cgroup_identity(3, &row.id))
+            .collect();
+        let unique_rows = rows.iter().filter(|row| {
+            row.environment != EnvironmentKind::WslContainer
+                || row.kind != ResourceKind::Container
+                || self
+                    .cgroup_identity(2, &row.id)
+                    .is_none_or(|group| !docker_groups.contains(&group))
+        });
+        EnvironmentSummary::collect(unique_rows, available)
+    }
+
+    fn cgroup_identity(&self, environment: usize, id: &str) -> Option<(&str, &str)> {
+        let point = self.containers.get(&(environment, id.into()))?.0.back()?;
+        Some((&point.boot, &point.identity))
+    }
+
     pub fn kernel(&mut self, sample: Option<&linux_cpu::Sample>) {
         let Some(sample) = sample else {
             self.kernel.0.clear();
