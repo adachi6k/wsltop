@@ -132,7 +132,9 @@ Only enabled, successfully collected container backends participate. Exact
 cgroup aliases exposed through both backends count once for CPU, under Docker. This does not rescale any
 value to fit Windows physical CPU.
 
-If any active target cannot be reconciled, container CPU retains its available
+If all active containers are verified to use separate kernels, WSL and container
+CPU readings are independent and remain available. Otherwise, if any active target
+cannot be reconciled, container CPU retains its available
 CLI or process-based values. WSL CPU is unavailable alongside a container CPU
 reading and otherwise retains its kernel value. `WSL*` marks unresolved overlap;
 snapshot warnings explain the failure and MCP exposes `cpu_overlap_unresolved`.

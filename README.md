@@ -405,7 +405,7 @@ Overlap detection runs a short read-only `sh` probe in existing containers using
 cgroup v2 `cpu.stat`; it does not start containers, install tools or elevate
 privileges. Up to 16 containers per backend are probed, four at a time, with a
 two-second timeout per probe. Missing shell/tools/permissions, non-leaf or cgroup
-v1 configurations, foreign kernels and excessive container counts retain `WSL*`.
+v1 configurations, mixed kernels and excessive container counts retain `WSL*`.
 The probes are independent of process-detail visibility. Exact cgroup aliases
 exposed by both backends count once under Docker. Rates use interpolation within
 observed cumulative-counter intervals, so they remain estimates. See

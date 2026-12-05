@@ -228,6 +228,34 @@ mod tests {
     }
 
     #[test]
+    fn verified_separate_kernel_keeps_independent_cpu_readings() {
+        let mut history = history();
+        let mut foreign = probe("wslc", "25:11", 19.2, 0.1);
+        foreign.sample.as_mut().unwrap().boot = "other-boot".into();
+        history.containers(2, &[foreign]);
+        let interval = Duration::from_secs(3);
+        assert!(!history.all_on_separate_kernels(&[(2, "wslc"), (3, "docker")], interval));
+
+        let mut snapshot = crate::snapshot_store::tests::snapshot(60.0);
+        snapshot.environment_summary = crate::summary::EnvironmentSummary(
+            [Some(crate::summary::Usage {
+                cpu_percent: Some(12.0),
+                memory_bytes: Some(1234),
+            }); 4],
+        );
+        apply(&mut snapshot, &history, &[(2, "wslc")], true, interval);
+        assert!(!snapshot.cpu_overlap_unresolved);
+        assert_eq!(
+            snapshot.environment_summary.0[1].unwrap().cpu_percent,
+            Some(12.0)
+        );
+        assert_eq!(
+            snapshot.environment_summary.0[2].unwrap().cpu_percent,
+            Some(12.0)
+        );
+    }
+
+    #[test]
     fn fallback_hides_overlapping_wsl_cpu_and_preserves_memory() {
         let mut snapshot = crate::snapshot_store::tests::snapshot(60.0);
         snapshot.environment_summary = crate::summary::EnvironmentSummary(
@@ -350,7 +378,8 @@ pub fn apply(
     ready: bool,
     interval: Duration,
 ) {
-    if targets.is_empty() && ready {
+    // A verified separate kernel contributes nothing to WSL CPU.
+    if ready && history.all_on_separate_kernels(targets, interval) {
         return;
     }
     let complete = snapshot.environment_summary.0[1]
@@ -419,6 +448,29 @@ impl History {
                 self.containers.remove(&key);
             }
         }
+    }
+
+    fn all_on_separate_kernels(&self, targets: &[(usize, &str)], interval: Duration) -> bool {
+        if targets.is_empty() {
+            return true;
+        }
+        let max_age = interval.max(Duration::from_secs(2)) * 2 + Duration::from_secs(1);
+        let Some(kernel) = self
+            .kernel
+            .0
+            .back()
+            .filter(|p| p.received.elapsed() <= max_age)
+        else {
+            return false;
+        };
+        targets.iter().all(|(env, id)| {
+            self.containers
+                .get(&(*env, (*id).into()))
+                .and_then(|series| series.0.back())
+                .is_some_and(|point| {
+                    point.boot != kernel.boot && point.received.elapsed() <= max_age
+                })
+        })
     }
 
     pub fn exclusive(
