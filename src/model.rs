@@ -172,6 +172,19 @@ pub struct ResourceUsage {
     pub memory_bytes: u64,
 }
 
+impl ResourceUsage {
+    pub fn container_parent_id(&self) -> Option<&str> {
+        let source = self.source.as_deref()?;
+        if self.environment == EnvironmentKind::Docker
+            && (source == "wsl" || source.starts_with("wsl:"))
+        {
+            // The fallback child keeps its WSL PID scope in source.
+            return self.docker_container_ids.first().map(String::as_str);
+        }
+        Some(source)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ContainerProcessUsage {
     pub resource: ResourceUsage,

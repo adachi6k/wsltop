@@ -1865,6 +1865,10 @@ mod tests {
         aggregate.apply(Event::DockerAggregate(normalized(Ok(stats()))));
         let available = aggregate.snapshot(&options);
         assert_eq!(available.tree.docker_groups[0].children[0].pid, Some(42));
+        assert!(available
+            .pid_resources
+            .iter()
+            .any(|row| { row.environment == EnvironmentKind::Docker && row.pid == Some(42) }));
         assert_eq!(
             available.tree.docker_groups[0].children[0]
                 .source

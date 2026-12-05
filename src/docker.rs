@@ -74,6 +74,7 @@ pub fn attach_wsl_processes(
         if needs_details {
             let mut child = row.clone();
             child.environment = EnvironmentKind::Docker;
+            child.docker_container_ids = vec![containers[index].resource.id.clone()];
             // Preserve the namespace of this PID, including in resource identity.
             child.source = Some(
                 row.source

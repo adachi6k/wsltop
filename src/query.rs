@@ -182,7 +182,7 @@ impl ResourceQuery {
                     .iter()
                     .filter(|child| {
                         child.environment == parent.environment
-                            && child.source.as_deref() == Some(parent.id.as_str())
+                            && child.container_parent_id() == Some(parent.id.as_str())
                     })
                     .take(self.container_process_limit)
                     .cloned()

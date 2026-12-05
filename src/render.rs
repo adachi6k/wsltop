@@ -105,7 +105,7 @@ pub fn flat_with_rows(
                     .filter(|process| {
                         process.environment == row.environment
                             && process.kind == crate::model::ResourceKind::Process
-                            && process.source.as_deref() == Some(row.id.as_str())
+                            && process.container_parent_id() == Some(row.id.as_str())
                     })
                     .collect();
                 for process in &displayed {
