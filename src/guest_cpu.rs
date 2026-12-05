@@ -25,6 +25,7 @@ printf 'TIME %s %s\n' "$begin" "$end"
 pub struct Probe {
     pub id: String,
     sample: Option<Point>,
+    observed_at: Instant,
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +44,7 @@ pub fn collect(program: &str, ids: &[&str]) -> Vec<Probe> {
             .iter()
             .map(|id| Probe {
                 id: (*id).into(),
+                observed_at: Instant::now(),
                 sample: None,
             })
             .collect();
@@ -57,6 +59,7 @@ pub fn collect(program: &str, ids: &[&str]) -> Vec<Probe> {
                         if !valid_id(id) {
                             return Probe {
                                 id: id.into(),
+                                observed_at: Instant::now(),
                                 sample: None,
                             };
                         }
@@ -69,6 +72,7 @@ pub fn collect(program: &str, ids: &[&str]) -> Vec<Probe> {
                         .and_then(|o| parse(&String::from_utf8(o.stdout).ok()?));
                         Probe {
                             id: id.into(),
+                            observed_at: Instant::now(),
                             sample,
                         }
                     })
@@ -79,6 +83,7 @@ pub fn collect(program: &str, ids: &[&str]) -> Vec<Probe> {
                 .map(|(job, &id)| {
                     job.join().unwrap_or(Probe {
                         id: id.into(),
+                        observed_at: Instant::now(),
                         sample: None,
                     })
                 })
@@ -105,6 +110,7 @@ mod tests {
     fn probe(id: &str, group: &str, time: f64, rate: f64) -> Probe {
         Probe {
             id: id.into(),
+            observed_at: Instant::now(),
             sample: Some(Point {
                 identity: group.into(),
                 boot: BOOT.into(),
@@ -234,12 +240,17 @@ mod tests {
         docker.memory_bytes = 1200;
         docker.cpu_percent = 11.0;
         let rows = [ws, docker];
+        let now = Instant::now();
         let missed = Probe {
             id: "wslc-alias".into(),
+            observed_at: now - Duration::from_secs(5),
             sample: None,
         };
 
-        history.containers(2, &[probe("wslc-alias", "25:10", 10.0, 0.2)]);
+        // A slow host snapshot can delay rendering after the missed probe.
+        let mut earlier = probe("wslc-alias", "25:10", 10.0, 0.2);
+        earlier.sample.as_mut().unwrap().received = now - Duration::from_secs(11);
+        history.containers(2, &[earlier]);
         history.containers(3, &[probe("docker", "25:10", 10.0, 0.2)]);
         history.containers(2, std::slice::from_ref(&missed));
 
@@ -290,6 +301,7 @@ mod tests {
             2,
             &[Probe {
                 id: id.clone(),
+                observed_at: Instant::now(),
                 sample: None,
             }],
         );
@@ -519,7 +531,7 @@ pub struct History {
     kernel: Series,
     containers: BTreeMap<(usize, String), Series>,
     // One missed observation can preserve identity, but never the CPU baseline.
-    missed_probes: BTreeMap<(usize, String), Point>,
+    missed_probes: BTreeMap<(usize, String), (Point, Instant)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -641,7 +653,11 @@ impl History {
         let point = self.latest_point(environment, id).or_else(|| {
             self.missed_probes
                 .get(&(environment, id.into()))
-                .filter(|point| point.received.elapsed() <= max_age)
+                .filter(|(point, missed_at)| {
+                    missed_at.duration_since(point.received) <= max_age
+                        && missed_at.elapsed() <= max_age
+                })
+                .map(|(point, _)| point)
         })?;
         Some((&point.boot, &point.identity))
     }
@@ -675,7 +691,7 @@ impl History {
                 .remove(&key)
                 .and_then(|mut series| series.0.pop_back())
             {
-                self.missed_probes.insert(key, point);
+                self.missed_probes.insert(key, (point, probe.observed_at));
             }
         }
     }
