@@ -4,11 +4,17 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-06
+
 ### Fixed
 
 - Show Docker container processes only under Docker and exclude their RSS from WSL totals. If Docker process details are unavailable, use matching WSL observations and retain their PID namespace. JSON includes the verified parent as `container_id` for these fallback rows.
 - Count CPU and RAM once when Docker and WSLC report the same cgroup. During a temporary probe failure, reuse a recent verified identity or show WSLC totals as unavailable when a shared container ID cannot be resolved.
 - Show WSL CPU as unavailable when a collected container could share its kernel and CPU overlap cannot be reconciled, including when only container detail rows are available. Keep WSL CPU visible when the collected containers are verified to run on separate kernels.
+
+### Changed
+
+- Update the MCP Rust SDK from `rmcp` 3.8.0 to 3.11.0 ([#85](https://github.com/adachi6k/wsltop/pull/85)).
 
 ## [1.1.1] - 2026-11-07
 
@@ -235,7 +241,8 @@ termination, container control, shell tools or network listener.
 - Flat JSON remains a top-level resource array.
 - Raw WSL host rows remain hidden by default and available through `--show-wsl-host`.
 
-[Unreleased]: https://github.com/adachi6k/wsltop/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/adachi6k/wsltop/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/adachi6k/wsltop/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/adachi6k/wsltop/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/adachi6k/wsltop/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/adachi6k/wsltop/compare/v1.0.0...v1.0.1
