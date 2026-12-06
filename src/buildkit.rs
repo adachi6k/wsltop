@@ -82,6 +82,8 @@ pub fn take_usage(rows: &mut Vec<ResourceUsage>, enabled: bool) -> Vec<Container
                     id,
                     pid: None,
                     start_id: None,
+                    docker_container_ids: Vec::new(),
+                    container_id: None,
                     ppid: None,
                     name: format!("BuildKit {executor}"),
                     args: None,
@@ -90,6 +92,7 @@ pub fn take_usage(rows: &mut Vec<ResourceUsage>, enabled: bool) -> Vec<Container
                     memory_bytes: 0,
                 },
                 processes: Vec::new(),
+                details_failed: false,
                 host_pids: Vec::new(),
             });
         group.resource.cpu_percent += row.cpu_percent;
@@ -178,6 +181,7 @@ mod tests {
             system_cpu: None,
             captured_at: captured_at + std::time::Duration::from_secs(offset),
             processes: vec![crate::model::ProcessSample {
+                docker_container_ids: Vec::new(),
                 key: crate::model::ProcessKey {
                     environment: if cgroup.is_some() {
                         EnvironmentKind::Docker

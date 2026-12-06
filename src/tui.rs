@@ -851,6 +851,7 @@ mod tests {
             &[ContainerProcessUsage {
                 resource: container.clone(),
                 processes: vec![child.clone()],
+                details_failed: false,
                 host_pids: vec![],
             }],
         );

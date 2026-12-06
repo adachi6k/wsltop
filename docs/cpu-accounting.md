@@ -129,12 +129,23 @@ WSL    = common-window kernel CPU - Docker - WSLC
 ```
 
 Only enabled, successfully collected container backends participate. Exact
-cgroup aliases exposed through both backends count once, under Docker. RAM and
-resource/process rows keep their original values. This does not rescale any
+cgroup aliases exposed through both backends count once under Docker for CPU
+and RAM, including CLI CPU fallback. The latest probe from each backend must
+report the same boot ID, cgroup device and inode. A recent identity can survive
+one missed probe while the container remains listed. The missed CPU sample
+still clears the counter baseline. If the backends report the same full
+container ID and identity cannot be verified, WSLC summary CPU and RAM are
+unavailable until verification. If only one backend has an available summary,
+its readings remain visible. This does not rescale any
 value to fit Windows physical CPU.
 
-If any active target cannot be reconciled, the entire guest summary keeps its
-inclusive kernel/CLI values. `WSL*` marks this state without adding a header row;
+If all active containers are verified to use separate kernels, WSL and container
+CPU readings are independent and remain available. Otherwise, if any active target
+cannot be reconciled, container CPU retains its available
+CLI or process-based values. WSL CPU is unavailable if any collected container
+could share its kernel, including when only the container row has CPU data.
+WSL CPU retains its kernel value when all collected targets are verified to run
+on separate kernels, even during a collector error. `WSL*` marks unresolved overlap;
 snapshot warnings explain the failure and MCP exposes `cpu_overlap_unresolved`.
 Foreign kernels, cgroup v1, parent/non-isolated cgroups, missing permissions/tools,
 too many containers and negative residuals all take this path. Negative residuals
@@ -174,17 +185,21 @@ WSL_CPU% = delta_busy_ticks / CLK_TCK / delta_uptime
 ```
 
 This is the inclusive base. The summary subtracts verified container CPU as
-described in [Container overlap](#container-overlap), or labels the inclusive
-fallback `WSL*` when reconciliation is unavailable.
+described in [Container overlap](#container-overlap) and reports `WSL*` when
+reconciliation is unavailable.
 
 Idle, I/O wait and stolen time are excluded. Guest counters are not added because
 user/nice already include them ([Linux /proc documentation](https://www.kernel.org/doc/html/latest/filesystems/proc.html)).
 Boot identity, CPU topology, clock tick rate and individual counter deltas must
 remain consistent; invalid/missing samples display unavailable, with no fallback
-to a partial process sum. WSL RAM still sums observed process RSS. CPU and RAM
+to a partial process sum. WSL RAM sums observed process RSS after excluding processes whose cgroup matches
+a collected Docker container. CPU and RAM
 availability are independent: either valid metric remains visible when the other
-source is missing or incomplete. Process rows,
-attribution and one-shot JSON keep their existing accounting.
+source is missing or incomplete. Matched Docker processes appear only in Docker
+details while Docker stats are available. If the Docker process list is missing,
+sampled WSL processes supply the details with their original PID namespace.
+JSON exposes the verified Docker parent as a separate container_id field.
+The Docker memory total continues to come from its container statistics.
 
 This is a guest-kernel observation, not a partition of Windows host CPU. Different
 sampling windows and host/guest accounting can prevent exact agreement. Docker

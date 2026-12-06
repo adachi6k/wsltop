@@ -302,7 +302,7 @@ Without a hypervisor, Win CPU equals host CPU; unavailable counters show N/A.\n\
 WSL CPU: shared kernel minus verified Docker/WSLC cgroup CPU.\n\
 Common-window rates use interpolation of cumulative counters (estimates).\n\
 Sampled once; includes other distros even with --wsl-only.\n\
-WSL*: overlap unresolved; inclusive CLI/kernel readings remain, see warnings.\n\
+WSL*: overlap unresolved; WSL CPU is N/A if container CPU may overlap.\n\
 Read-only container probes require sh, cgroup v2 and a dedicated leaf cgroup.\n\
 Kernel boot and cgroup identities must match; no extrapolation or negative clamp.\n\
 Exact WSLC/Docker aliases count once under Docker. RAM stays unchanged.\n\

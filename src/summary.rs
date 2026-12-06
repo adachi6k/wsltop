@@ -1,5 +1,5 @@
 //! Base observations, not an additive partition of host usage. Verified guest
-//! CPU overlap can subsequently be removed by guest_cpu::apply; RAM stays raw.
+//! CPU overlap with the WSL kernel can subsequently be removed by guest_cpu::apply.
 use crate::attribution;
 use crate::model::{EnvironmentKind, ResourceKind, ResourceUsage};
 
@@ -41,32 +41,36 @@ impl EnvironmentSummary {
             memory_bytes,
         });
     }
-    pub fn collect(rows: &[ResourceUsage], available: [bool; 4]) -> Self {
-        Self(std::array::from_fn(|index| {
-            available[index].then(|| {
-                rows.iter()
-                    .filter(|row| row.environment == ENVIRONMENTS[index])
-                    .filter(|row| match row.environment {
-                        EnvironmentKind::Windows => {
-                            matches!(row.kind, ResourceKind::Process | ResourceKind::Infra)
-                                && !attribution::is_host_resource(row)
-                        }
-                        EnvironmentKind::Wsl => {
-                            matches!(row.kind, ResourceKind::Process | ResourceKind::Infra)
-                        }
-                        EnvironmentKind::WslContainer | EnvironmentKind::Docker => {
-                            row.kind == ResourceKind::Container
-                        }
-                    })
-                    .fold(Usage::default(), |mut sum, row| {
-                        sum.cpu_percent = sum.cpu_percent.map(|cpu| cpu + row.cpu_percent);
-                        sum.memory_bytes = sum
-                            .memory_bytes
-                            .map(|bytes| bytes.saturating_add(row.memory_bytes));
-                        sum
-                    })
-            })
-        }))
+    pub fn collect<'a>(
+        rows: impl IntoIterator<Item = &'a ResourceUsage>,
+        available: [bool; 4],
+    ) -> Self {
+        let mut totals = available.map(|ready| ready.then(Usage::default));
+        for row in rows {
+            let index = match row.environment {
+                EnvironmentKind::Windows
+                    if matches!(row.kind, ResourceKind::Process | ResourceKind::Infra)
+                        && !attribution::is_host_resource(row) =>
+                {
+                    0
+                }
+                EnvironmentKind::Wsl
+                    if matches!(row.kind, ResourceKind::Process | ResourceKind::Infra) =>
+                {
+                    1
+                }
+                EnvironmentKind::WslContainer if row.kind == ResourceKind::Container => 2,
+                EnvironmentKind::Docker if row.kind == ResourceKind::Container => 3,
+                _ => continue,
+            };
+            if let Some(sum) = &mut totals[index] {
+                sum.cpu_percent = sum.cpu_percent.map(|cpu| cpu + row.cpu_percent);
+                sum.memory_bytes = sum
+                    .memory_bytes
+                    .map(|bytes| bytes.saturating_add(row.memory_bytes));
+            }
+        }
+        Self(totals)
     }
 }
 

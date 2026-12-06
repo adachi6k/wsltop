@@ -65,6 +65,7 @@ impl Hash for ProcessKey {
 #[derive(Debug, Clone)]
 pub struct ProcessSample {
     pub key: ProcessKey,
+    pub docker_container_ids: Vec<String>,
     pub name: String,
     pub cpu_time_secs: f64,
     pub memory_bytes: u64,
@@ -156,6 +157,11 @@ pub struct ResourceUsage {
     /// Process creation identity used internally to reject PID reuse.
     #[serde(skip)]
     pub start_id: Option<u64>,
+    /// Docker cgroup membership, independent of PID namespaces.
+    #[serde(skip)]
+    pub docker_container_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ppid: Option<u32>,
     pub name: String,
@@ -168,11 +174,18 @@ pub struct ResourceUsage {
     pub memory_bytes: u64,
 }
 
+impl ResourceUsage {
+    pub fn container_parent_id(&self) -> Option<&str> {
+        self.container_id.as_deref().or(self.source.as_deref())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ContainerProcessUsage {
     pub resource: ResourceUsage,
     /// Process observations from the runtime or cgroup-verified BuildKit /proc rows.
     pub processes: Vec<ResourceUsage>,
+    pub details_failed: bool,
     /// Host PIDs are only populated after the daemon has been proven to share
     /// the current WSL host PID namespace.
     pub host_pids: Vec<u32>,
@@ -205,6 +218,8 @@ mod tests {
             id: "42".into(),
             pid: Some(42),
             start_id: Some(123),
+            docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: "Code".into(),
             args: None,

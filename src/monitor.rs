@@ -348,13 +348,15 @@ impl Monitor {
         }
         resources.extend(docker_usage.into_iter().map(|item| item.resource));
         let mut snapshot = MonitorSnapshot::from_collected(resources, tree, warnings, &self.config);
-        snapshot.environment_summary = crate::summary::EnvironmentSummary::collect(
+        snapshot.environment_summary = guest_cpu.summarize(
             &snapshot
                 .query_source
                 .as_ref()
                 .expect("collected snapshot retains query source")
                 .pid_resources,
             summary_available,
+            self.config.interval,
+            &mut snapshot.warnings,
         );
         snapshot.host_memory = windows_after.as_ref().and_then(|sample| sample.host_memory);
         snapshot.environment_summary.set_wsl_cpu(
@@ -412,6 +414,9 @@ fn merge_docker_usage(
         }
         None => (Vec::new(), false),
     };
+    if enabled && cli_complete {
+        docker::attach_wsl_processes(linux, &mut containers);
+    }
     containers.extend(crate::buildkit::take_usage(linux, enabled));
     (containers, enabled && cli_complete && linux_complete)
 }
@@ -549,6 +554,8 @@ mod tests {
             id: name.to_string(),
             pid: Some(1),
             start_id: None,
+            docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: name.to_string(),
             args: None,
@@ -569,6 +576,7 @@ mod tests {
         let stats = docker_stats(vec![crate::model::ContainerProcessUsage {
             resource: ordinary,
             processes: Vec::new(),
+            details_failed: false,
             host_pids: Vec::new(),
         }]);
         for (cli, linux_complete, expected_rows, expected_warning) in [

@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+### Fixed
+
+- Show Docker container processes only under Docker and exclude their RSS from WSL totals. If Docker process details are unavailable, use matching WSL observations and retain their PID namespace. JSON includes the verified parent as `container_id` for these fallback rows.
+- Count CPU and RAM once when Docker and WSLC report the same cgroup. During a temporary probe failure, reuse a recent verified identity or show WSLC totals as unavailable when a shared container ID cannot be resolved.
+- Show WSL CPU as unavailable when a collected container could share its kernel and CPU overlap cannot be reconciled, including when only container detail rows are available. Keep WSL CPU visible when the collected containers are verified to run on separate kernels.
+
 ## [1.1.1] - 2026-11-07
 
 ### Fixed
