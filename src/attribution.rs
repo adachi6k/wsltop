@@ -262,6 +262,7 @@ mod tests {
             pid: Some(1),
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: name.to_string(),
             args: None,
@@ -361,6 +362,7 @@ mod tests {
                 row
             },
             processes: Vec::new(),
+            details_failed: false,
             host_pids: vec![42],
         };
         let tree = build_tree_with_docker(
@@ -391,6 +393,7 @@ mod tests {
                 row
             },
             processes: Vec::new(),
+            details_failed: false,
             host_pids: vec![42],
         };
 
@@ -423,6 +426,7 @@ mod tests {
                 row
             },
             processes: vec![process],
+            details_failed: false,
             host_pids: Vec::new(),
         };
         let tree = build_tree_with_docker(
@@ -448,6 +452,7 @@ mod tests {
                 row
             },
             processes: vec![process],
+            details_failed: false,
             host_pids: Vec::new(),
         };
         let tree = build_tree_with_docker(16, &[], &[], &[], &[container]);

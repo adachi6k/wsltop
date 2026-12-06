@@ -348,6 +348,7 @@ mod tests {
             pid: (kind == ResourceKind::Process).then(|| id.parse().unwrap()),
             start_id: (kind == ResourceKind::Process).then_some(100),
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: id.into(),
             args: Some(format!("command {id}")),

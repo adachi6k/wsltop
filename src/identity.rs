@@ -214,6 +214,7 @@ mod tests {
             pid: Some(42),
             start_id: Some(123),
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: "worker".into(),
             args: None,

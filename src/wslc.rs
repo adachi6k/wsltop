@@ -125,6 +125,7 @@ fn parse_stats(input: &[u8], host_logical_cpu_count: u32) -> Result<WslcUsage, B
             pid: None,
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: container.name,
             args: None,
@@ -181,6 +182,7 @@ pub fn populate_processes(result: &mut WslcUsage, host_logical_cpu_count: u32) {
             result.process_resources.push(ContainerProcessUsage {
                 resource: resource.clone(),
                 processes,
+                details_failed: false,
                 host_pids: Vec::new(),
             });
         }
@@ -286,6 +288,7 @@ fn parse_processes(
                 pid: Some(pid),
                 start_id: None,
                 docker_container_ids: Vec::new(),
+                container_id: None,
                 ppid: Some(ppid),
                 name: fields[command_index].to_string(),
                 args: Some(fields[args_index..].join(" ")),

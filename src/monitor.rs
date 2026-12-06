@@ -555,6 +555,7 @@ mod tests {
             pid: Some(1),
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: name.to_string(),
             args: None,
@@ -575,6 +576,7 @@ mod tests {
         let stats = docker_stats(vec![crate::model::ContainerProcessUsage {
             resource: ordinary,
             processes: Vec::new(),
+            details_failed: false,
             host_pids: Vec::new(),
         }]);
         for (cli, linux_complete, expected_rows, expected_warning) in [

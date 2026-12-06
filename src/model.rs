@@ -161,6 +161,8 @@ pub struct ResourceUsage {
     #[serde(skip)]
     pub docker_container_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub container_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ppid: Option<u32>,
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -174,14 +176,7 @@ pub struct ResourceUsage {
 
 impl ResourceUsage {
     pub fn container_parent_id(&self) -> Option<&str> {
-        let source = self.source.as_deref()?;
-        if self.environment == EnvironmentKind::Docker
-            && (source == "wsl" || source.starts_with("wsl:"))
-        {
-            // The fallback child keeps its WSL PID scope in source.
-            return self.docker_container_ids.first().map(String::as_str);
-        }
-        Some(source)
+        self.container_id.as_deref().or(self.source.as_deref())
     }
 }
 
@@ -190,6 +185,7 @@ pub struct ContainerProcessUsage {
     pub resource: ResourceUsage,
     /// Process observations from the runtime or cgroup-verified BuildKit /proc rows.
     pub processes: Vec<ResourceUsage>,
+    pub details_failed: bool,
     /// Host PIDs are only populated after the daemon has been proven to share
     /// the current WSL host PID namespace.
     pub host_pids: Vec<u32>,
@@ -223,6 +219,7 @@ mod tests {
             pid: Some(42),
             start_id: Some(123),
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: "Code".into(),
             args: None,

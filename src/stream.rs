@@ -201,6 +201,7 @@ impl Aggregate {
                     self.wslc.process_resources.push(ContainerProcessUsage {
                         resource: current.clone(),
                         processes: detail.processes.clone(),
+                        details_failed: false,
                         host_pids: detail.host_pids.clone(),
                     });
                 }
@@ -217,6 +218,7 @@ impl Aggregate {
                     .find(|item| item.resource.id == current.resource.id)
                 {
                     current.processes.clone_from(&detail.processes);
+                    current.details_failed = detail.details_failed;
                 }
             }
             self.docker_detail_warnings.clone_from(&usage.warnings);
@@ -298,6 +300,7 @@ impl Aggregate {
                             .map(|current| ContainerProcessUsage {
                                 resource: current.clone(),
                                 processes: old.processes.clone(),
+                                details_failed: false,
                                 host_pids: old.host_pids.clone(),
                             })
                     })
@@ -315,6 +318,7 @@ impl Aggregate {
                         .find(|old| old.resource.id == item.resource.id)
                     {
                         item.processes.clone_from(&old.processes);
+                        item.details_failed = old.details_failed;
                     }
                 }
                 self.docker = usage;
@@ -1143,6 +1147,7 @@ mod tests {
             pid: None,
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: id.into(),
             args: None,
@@ -1357,6 +1362,7 @@ mod tests {
             pid: Some(1),
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: "work".into(),
             args: None,
@@ -1858,12 +1864,19 @@ mod tests {
             resources: vec![ContainerProcessUsage {
                 resource: container.clone(),
                 processes: Vec::new(),
+                details_failed: false,
                 host_pids: Vec::new(),
             }],
             ..Default::default()
         };
         aggregate.apply(Event::DockerAggregate(normalized(Ok(stats()))));
         let available = aggregate.snapshot(&options);
+        for text in [
+            crate::render::flat(&available, crate::render::CpuScale::Host),
+            crate::render::tree(&available, crate::render::CpuScale::Host),
+        ] {
+            assert!(text.contains("[wsl]"), "{text}");
+        }
         assert_eq!(available.tree.docker_groups[0].children[0].pid, Some(42));
         assert!(available
             .pid_resources
@@ -2179,6 +2192,7 @@ mod tests {
                 process_resources: vec![ContainerProcessUsage {
                     resource: container.clone(),
                     processes: vec![process.clone()],
+                    details_failed: false,
                     host_pids: Vec::new(),
                 }],
                 warnings: Vec::new(),
@@ -2200,6 +2214,7 @@ mod tests {
                 resources: vec![ContainerProcessUsage {
                     resource: docker_container.clone(),
                     processes: vec![process],
+                    details_failed: false,
                     host_pids: Vec::new(),
                 }],
                 warnings: Vec::new(),
@@ -2211,6 +2226,7 @@ mod tests {
             resources: vec![ContainerProcessUsage {
                 resource: docker_container,
                 processes: Vec::new(),
+                details_failed: false,
                 host_pids: Vec::new(),
             }],
             warnings: Vec::new(),
@@ -2233,6 +2249,7 @@ mod tests {
             resources: vec![ContainerProcessUsage {
                 resource: container.clone(),
                 processes: Vec::new(),
+                details_failed: false,
                 host_pids: Vec::new(),
             }],
             warnings: Vec::new(),
@@ -2271,6 +2288,7 @@ mod tests {
             resources: vec![ContainerProcessUsage {
                 resource: container.clone(),
                 processes: Vec::new(),
+                details_failed: false,
                 host_pids: Vec::new(),
             }],
             warnings: Vec::new(),
@@ -2281,6 +2299,7 @@ mod tests {
             resources: vec![ContainerProcessUsage {
                 resource: container.clone(),
                 processes: vec![process],
+                details_failed: false,
                 host_pids: Vec::new(),
             }],
             warnings: Vec::new(),
@@ -2291,6 +2310,7 @@ mod tests {
             resources: vec![ContainerProcessUsage {
                 resource: container,
                 processes: Vec::new(),
+                details_failed: false,
                 host_pids: Vec::new(),
             }],
             warnings: Vec::new(),
@@ -2313,6 +2333,7 @@ mod tests {
             resources: vec![ContainerProcessUsage {
                 resource: current,
                 processes: Vec::new(),
+                details_failed: false,
                 host_pids: Vec::new(),
             }],
             warnings: Vec::new(),
@@ -2333,6 +2354,7 @@ mod tests {
             resources: vec![ContainerProcessUsage {
                 resource: stale,
                 processes: vec![detail],
+                details_failed: false,
                 host_pids: Vec::new(),
             }],
             warnings: Vec::new(),
@@ -2380,6 +2402,7 @@ mod tests {
             process_resources: vec![ContainerProcessUsage {
                 resource: stale,
                 processes: vec![process],
+                details_failed: false,
                 host_pids: Vec::new(),
             }],
             warnings: Vec::new(),

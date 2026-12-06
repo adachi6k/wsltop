@@ -263,6 +263,7 @@ pub(crate) mod tests {
             pid: Some(1),
             start_id: Some(1),
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: name.into(),
             args: None,

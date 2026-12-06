@@ -243,13 +243,13 @@ mod tests {
         let now = Instant::now();
         let missed = Probe {
             id: "wslc-alias".into(),
-            observed_at: now - Duration::from_secs(5),
+            observed_at: now - Duration::from_secs(15),
             sample: None,
         };
 
         // A slow host snapshot can delay rendering after the missed probe.
         let mut earlier = probe("wslc-alias", "25:10", 10.0, 0.2);
-        earlier.sample.as_mut().unwrap().received = now - Duration::from_secs(11);
+        earlier.sample.as_mut().unwrap().received = now - Duration::from_secs(21);
         history.containers(2, &[earlier]);
         history.containers(3, &[probe("docker", "25:10", 10.0, 0.2)]);
         history.containers(2, std::slice::from_ref(&missed));
@@ -656,10 +656,7 @@ impl History {
         let point = self.latest_point(environment, id).or_else(|| {
             self.missed_probes
                 .get(&(environment, id.into()))
-                .filter(|(point, missed_at)| {
-                    missed_at.duration_since(point.received) <= max_age
-                        && missed_at.elapsed() <= max_age
-                })
+                .filter(|(point, missed_at)| missed_at.duration_since(point.received) <= max_age)
                 .map(|(point, _)| point)
         })?;
         Some((&point.boot, &point.identity))

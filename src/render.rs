@@ -119,7 +119,7 @@ pub fn flat_with_rows(
                         scale.value(process.cpu_percent, snapshot.host_logical_cpu_count),
                         format_bytes(process.memory_bytes),
                         format_cpu_time(process.cpu_time_seconds),
-                        process.name
+                        container_child_name(process)
                     );
                 }
                 if group.children.len() > displayed.len() {
@@ -284,7 +284,7 @@ fn tree_model(
                             out,
                             "|  |- {:<7} {:<24} {:>7.2}% {:>10}",
                             "process",
-                            process.name,
+                            container_child_name(process),
                             scale.value(process.cpu_percent, cpus),
                             format_cpu_time(process.cpu_time_seconds)
                         );
@@ -358,7 +358,7 @@ fn tree_model(
                     out,
                     "   |- {:<7} {:<27} {:>7.2}% {:>10}",
                     "process",
-                    process.name,
+                    container_child_name(process),
                     scale.value(process.cpu_percent, cpus),
                     format_cpu_time(process.cpu_time_seconds)
                 );
@@ -380,6 +380,13 @@ fn tree_model(
         }
     }
     out
+}
+
+fn container_child_name(row: &ResourceUsage) -> std::borrow::Cow<'_, str> {
+    if row.container_id.is_some() {
+        return display_name(row).into();
+    }
+    row.name.as_str().into()
 }
 
 fn display_name(row: &ResourceUsage) -> String {
@@ -486,6 +493,7 @@ mod tests {
             pid: Some(33390),
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: Some(1),
             name: "simx".to_string(),
             args: Some("simx".to_string()),
@@ -515,6 +523,7 @@ mod tests {
             pid: Some(42),
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: "worker".into(),
             args: None,
@@ -597,6 +606,7 @@ mod tests {
             pid: None,
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: "work".into(),
             args: None,
@@ -629,6 +639,7 @@ mod tests {
             pid: None,
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: "Test".into(),
             args: None,
@@ -668,6 +679,7 @@ mod tests {
             pid: None,
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: "Test".into(),
             args: None,
@@ -700,6 +712,7 @@ mod tests {
             pid: None,
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: "Test".into(),
             args: None,
@@ -730,6 +743,7 @@ mod tests {
             pid: Some(42),
             start_id: Some(42),
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: "msedgewebview2".into(),
             args: None,
@@ -771,6 +785,7 @@ mod tests {
             pid: None,
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: "worker".into(),
             args: None,
@@ -802,6 +817,7 @@ mod tests {
             pid: None,
             start_id: None,
             docker_container_ids: Vec::new(),
+            container_id: None,
             ppid: None,
             name: "IdleApp".into(),
             args: None,

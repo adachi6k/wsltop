@@ -189,12 +189,11 @@ fn parse_snapshot(source: Option<&str>, text: &str) -> Result<Snapshot, Box<dyn 
                 .find_map(|group| crate::buildkit::source(group, source))
             {
                 builds.insert((pid, start_id), build_source);
-            } else {
-                let candidates: Vec<_> = crate::docker::cgroup_container_ids(cgroup)
-                    .map(str::to_owned)
-                    .collect();
-                containers.insert((pid, start_id), candidates);
             }
+            let candidates: Vec<_> = crate::docker::cgroup_container_ids(cgroup)
+                .map(str::to_owned)
+                .collect();
+            containers.insert((pid, start_id), candidates);
             continue;
         }
         processes.push(ProcessSample {
@@ -262,15 +261,15 @@ mod tests {
         let text = format!(
             "100 4096
 25954 (clang++) {fields}
-{marker}0::/workloads/{id}/build workers\07:memory:/custom/{other_id}\025954 (clang++) {fields}
+{marker}0::/workloads/{id}/build workers\x007:memory:/custom/{other_id}\x0025954 (clang++) {fields}
              26095 (clang++) {fields}
-{marker}7:memory:/system.slice/docker-{id}.scope\026095 (clang++) {fields}
+{marker}7:memory:/system.slice/docker-{id}.scope\x0026095 (clang++) {fields}
              25955 (clang++) {fields}
-{marker}0::/docker/{other_id}\025955 (clang++) {fields}
+{marker}0::/docker/{other_id}\x0025955 (clang++) {fields}
              25956 (clang++) {fields}
-{marker}0::/docker/{id}-partial\025956 (clang++) {fields}
+{marker}0::/docker/{id}-partial\x0025956 (clang++) {fields}
              25957 (dockerd) {fields}
-{marker}0::/docker/{id}\025957 (stale) {}
+{marker}0::/docker/{id}\x0025957 (stale) {}
 ",
             fields.replace("777", "778")
         );
@@ -286,6 +285,7 @@ mod tests {
         let mut containers = [crate::model::ContainerProcessUsage {
             resource: container.clone(),
             processes: vec![child],
+            details_failed: false,
             host_pids: Vec::new(),
         }];
 
@@ -364,8 +364,8 @@ mod tests {
             )
             .unwrap();
         }
-        std::fs::write(dir.join("42/cgroup"), "0::/docker/buildkit/job1\n").unwrap();
         let id = "a".repeat(64);
+        std::fs::write(dir.join("42/cgroup"), format!("0::/docker/buildkit/{id}\n")).unwrap();
         let other = "b".repeat(64);
         std::fs::create_dir_all(dir.join("44")).unwrap();
         std::fs::copy(dir.join("43/stat"), dir.join("44/stat")).unwrap();
@@ -387,6 +387,10 @@ mod tests {
         assert!(output.status.success());
         let snapshot = super::parse_snapshot_bytes(Some("docker-desktop"), &output.stdout).unwrap();
         assert_eq!(snapshot.processes.len(), 3);
+        assert_eq!(
+            snapshot.processes[0].docker_container_ids,
+            std::slice::from_ref(&id)
+        );
         assert_eq!(snapshot.processes[2].docker_container_ids, [id, other]);
         let protocol = String::from_utf8_lossy(&output.stdout);
         assert_eq!(protocol.matches(super::CGROUP_MARKER).count(), 2);

@@ -63,6 +63,7 @@ fn to_usage(sample: &ProcessSample, cpu_percent: f64) -> ResourceUsage {
         pid: Some(sample.key.pid),
         start_id: Some(sample.key.start_id),
         docker_container_ids: sample.docker_container_ids.clone(),
+        container_id: None,
         ppid: None,
         name: sample.name.clone(),
         args: None,

@@ -198,6 +198,7 @@ availability are independent: either valid metric remains visible when the other
 source is missing or incomplete. Matched Docker processes appear only in Docker
 details while Docker stats are available. If the Docker process list is missing,
 sampled WSL processes supply the details with their original PID namespace.
+JSON exposes the verified Docker parent as a separate container_id field.
 The Docker memory total continues to come from its container statistics.
 
 This is a guest-kernel observation, not a partition of Windows host CPU. Different

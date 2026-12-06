@@ -37,7 +37,7 @@ pub fn cgroup_container_ids(cgroups: &str) -> impl Iterator<Item = &str> {
             fields.next()?;
             fields.next()
         })
-        .flat_map(|path| path.split('/'))
+        .flat_map(|path| path.rsplit('/'))
         .filter_map(|component| {
             let id = component
                 .strip_prefix("docker-")
@@ -55,36 +55,88 @@ pub fn attach_wsl_processes(
     rows: &mut Vec<ResourceUsage>,
     containers: &mut [ContainerProcessUsage],
 ) {
-    let matches: std::collections::HashMap<_, _> = containers
+    let mut matches: std::collections::HashMap<_, _> = containers
         .iter()
         .enumerate()
-        .map(|(index, item)| (item.resource.id.clone(), (index, item.processes.is_empty())))
+        .map(|(index, item)| {
+            let fallback = item.details_failed || item.processes.is_empty();
+            (item.resource.id.clone(), (index, fallback, false))
+        })
         .collect();
     if matches.is_empty() {
         return;
     }
     rows.retain(|row| {
-        let Some(&(index, needs_details)) = row
+        let Some(id) = row
             .docker_container_ids
             .iter()
-            .find_map(|id| matches.get(id))
+            .find(|id| matches.contains_key(*id))
         else {
             return true;
         };
-        if needs_details {
+        let (index, fallback, replaced) = matches.get_mut(id).unwrap();
+        if *fallback {
+            let container = &mut containers[*index];
+            if !*replaced {
+                container.processes.clear();
+                *replaced = true;
+            }
             let mut child = row.clone();
             child.environment = EnvironmentKind::Docker;
-            child.docker_container_ids = vec![containers[index].resource.id.clone()];
-            // Preserve the namespace of this PID, including in resource identity.
+            child.kind = ResourceKind::Process;
+            child.container_id = Some(container.resource.id.clone());
+            child.docker_container_ids.clear();
             child.source = Some(
-                row.source
-                    .as_ref()
+                crate::buildkit::distro(row)
                     .map_or_else(|| "wsl".into(), |distro| format!("wsl:{distro}")),
             );
-            containers[index].processes.push(child);
+            container.processes.push(child);
         }
         false
     });
+}
+
+#[cfg(test)]
+#[test]
+fn nested_buildkit_like_path_prefers_inner_container_and_refreshes_failed_details() {
+    let outer = "a".repeat(64);
+    let inner = "b".repeat(64);
+    let stale = crate::query::tests::row("exited", 1.0, 2);
+    let container = |id: &str| {
+        let mut resource = stale.clone();
+        resource.id = id.into();
+        ContainerProcessUsage {
+            resource,
+            processes: vec![stale.clone()],
+            details_failed: false,
+            host_pids: Vec::new(),
+        }
+    };
+    let mut containers = [container(&outer), container(&inner)];
+    containers[1].details_failed = true;
+    let mut task = stale.clone();
+    task.name = "plan9".into();
+    task.kind = ResourceKind::Infra;
+    task.environment = EnvironmentKind::Docker;
+    task.source = Some(format!("buildkit:docker-desktop:{outer}"));
+    task.docker_container_ids =
+        cgroup_container_ids(&format!("0::/docker/buildkit/{outer}/{inner}/child"))
+            .map(str::to_owned)
+            .collect();
+    attach_wsl_processes(&mut vec![task], &mut containers);
+    assert_eq!(
+        containers[0].processes.as_slice(),
+        std::slice::from_ref(&stale)
+    );
+    let child = &containers[1].processes[0];
+    assert_eq!(containers[1].processes.len(), 1);
+    assert_eq!(child.kind, ResourceKind::Process);
+    assert_eq!(child.source.as_deref(), Some("wsl:docker-desktop"));
+    let json = serde_json::to_value(child).unwrap();
+    assert_eq!(json["container_id"], inner);
+    assert!(json.get("docker_container_ids").is_none());
+    attach_wsl_processes(&mut Vec::new(), &mut containers);
+    assert_eq!(containers[1].processes[0].name, "plan9");
 }
 
 pub fn usage(host_logical_cpu_count: u32) -> Result<(DockerUsage, bool), Box<dyn Error>> {
@@ -155,6 +207,7 @@ fn parse_usage(input: &[u8], host_cpu_count: u32) -> Result<DockerUsage, Box<dyn
             .map(|resource| ContainerProcessUsage {
                 resource,
                 processes: Vec::new(),
+                details_failed: false,
                 host_pids: Vec::new(),
             })
             .collect(),
@@ -188,8 +241,10 @@ pub fn populate_processes(result: &mut DockerUsage, host_logical_cpu_count: u32)
                 .collect::<Vec<_>>()
         });
         for (offset, processes) in collected.into_iter().enumerate() {
+            let container = &mut result.resources[start + offset];
+            container.details_failed = processes.is_err();
             match processes {
-                Ok(processes) => result.resources[start + offset].processes = processes,
+                Ok(processes) => container.processes = processes,
                 Err(error) => result.warnings.push(format!(
                     "Docker container {} process attribution unavailable: {error}",
                     targets[offset].1
@@ -284,6 +339,7 @@ fn parse_top(
                 pid: Some(pid),
                 start_id: None,
                 docker_container_ids: Vec::new(),
+                container_id: None,
                 ppid: Some(ppid),
                 name: command.to_string(),
                 args: Some(args),
@@ -339,6 +395,7 @@ fn parse_stats(input: &[u8], host_cpu_count: u32) -> Result<Vec<ResourceUsage>, 
                 pid: None,
                 start_id: None,
                 docker_container_ids: Vec::new(),
+                container_id: None,
                 ppid: None,
                 name: raw.name,
                 args: None,
@@ -396,6 +453,7 @@ mod tests {
             resources: vec![crate::model::ContainerProcessUsage {
                 resource: row,
                 processes: vec![],
+                details_failed: false,
                 host_pids: vec![],
             }],
             warnings: vec![],

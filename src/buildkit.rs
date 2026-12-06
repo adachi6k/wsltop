@@ -83,6 +83,7 @@ pub fn take_usage(rows: &mut Vec<ResourceUsage>, enabled: bool) -> Vec<Container
                     pid: None,
                     start_id: None,
                     docker_container_ids: Vec::new(),
+                    container_id: None,
                     ppid: None,
                     name: format!("BuildKit {executor}"),
                     args: None,
@@ -91,6 +92,7 @@ pub fn take_usage(rows: &mut Vec<ResourceUsage>, enabled: bool) -> Vec<Container
                     memory_bytes: 0,
                 },
                 processes: Vec::new(),
+                details_failed: false,
                 host_pids: Vec::new(),
             });
         group.resource.cpu_percent += row.cpu_percent;
